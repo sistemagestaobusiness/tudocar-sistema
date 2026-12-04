@@ -1,0 +1,8 @@
+# Gerado na publicação a partir das variáveis da Cloudflare (nunca vai para o GitHub)
+app/js/config.js
+.env
+.env.*
+.claude/
+.wrangler/
+node_modules/
+*.log
