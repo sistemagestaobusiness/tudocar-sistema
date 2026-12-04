@@ -116,7 +116,7 @@ async function holerites(fol, comp, soFuncionario = null) {
     const prov = [['Salário base', i.salario_base], ['Comissões', i.comissoes], ...meus.filter(l => l.eventos_folha?.tipo === 'PROVENTO').map(l => [l.eventos_folha.descricao + (l.referencia ? ' (' + l.referencia + ')' : ''), l.valor])].filter(x => Number(x[1]) > 0);
     const desc = [['INSS', i.inss], ['IRRF', i.irrf], ...meus.filter(l => l.eventos_folha?.tipo === 'DESCONTO').map(l => [l.eventos_folha.descricao + (l.referencia ? ' (' + l.referencia + ')' : ''), l.valor])].filter(x => Number(x[1]) > 0);
     const tp = prov.reduce((s, x) => s + Number(x[1]), 0), td = desc.reduce((s, x) => s + Number(x[1]), 0);
-    return `<div class="holerite"><h3>Tudocar · Recibo de pagamento · ${mesBR(comp)}</h3>
+    return `<div class="holerite"><img src="img/logo-escuro.png" class="marca-impressao" alt="Centro Automotivo Tudocar"><h3>Recibo de pagamento · ${mesBR(comp)}</h3>
       <p><b>${esc(i.funcionarios?.nome)}</b> · ${esc(i.funcionarios?.cargo || '')}${i.funcionarios?.admissao ? ' · admissão ' + dataBR(i.funcionarios.admissao) : ''}</p>
       <table><thead><tr><th>Descrição</th><th class="num">Proventos</th><th class="num">Descontos</th></tr></thead><tbody>
       ${prov.map(p => `<tr><td>${esc(p[0])}</td><td class="num">${R$(p[1])}</td><td></td></tr>`).join('')}

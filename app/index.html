@@ -3,14 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tudocar · Gestão</title>
+<title>Centro Automotivo Tudocar · Gestão</title>
+<meta name="theme-color" content="#2d386d">
+<link rel="icon" type="image/png" href="img/simbolo.png">
+<link rel="apple-touch-icon" href="img/simbolo.png">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
   <!-- LOGIN -->
   <section id="login" class="login hidden">
+    <img src="img/logo.png" class="login-logo" alt="Centro Automotivo Tudocar">
     <form id="form-login" class="login-card" autocomplete="on">
-      <div class="marca"><span class="logo">TC</span><div><b>Tudocar</b><small>Oficina · Autopeças · Estética</small></div></div>
+      <div class="login-titulo"><b>Acesso ao sistema</b><small>Oficina · Autopeças · Estética</small></div>
       <label>E-mail<input type="email" id="login-email" required autocomplete="username"></label>
       <label>Senha<input type="password" id="login-senha" required autocomplete="current-password"></label>
       <div id="login-mfa" class="hidden">
@@ -25,7 +29,7 @@
   <!-- APLICACAO -->
   <div id="app" class="app hidden">
     <aside class="lateral">
-      <div class="marca"><span class="logo">TC</span><div><b>Tudocar</b><small id="usuario-perfil"></small></div></div>
+      <div class="marca-lateral"><img src="img/logo.png" alt="Centro Automotivo Tudocar"><small id="usuario-perfil"></small></div>
       <nav id="menu"></nav>
       <div class="rodape-lateral">
         <span id="ao-vivo" class="ao-vivo off" title="Atualização ao vivo">● ao vivo</span>

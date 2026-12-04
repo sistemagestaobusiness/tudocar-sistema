@@ -1,6 +1,8 @@
 :root{
   --fundo:#f4f6f9; --card:#fff; --texto:#1d2433; --suave:#6b7385; --borda:#e3e7ee;
-  --lateral:#14213d; --lateral-t:#c9d2e3; --primaria:#f07b16; --primaria-e:#d2660a;
+  /* cores da marca Centro Automotivo Tudocar: azul #2d386d, laranja #ef831e, branco */
+  --marca-azul:#2d386d; --marca-laranja:#ef831e;
+  --lateral:var(--marca-azul); --lateral-t:#d3d8e8; --primaria:var(--marca-laranja); --primaria-e:#d06d0c;
   --azul:#2563eb; --verde:#16a34a; --vermelho:#dc2626; --amarelo:#d97706;
   --raio:10px; --sombra:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);
   font-family: system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
@@ -13,9 +15,16 @@ h2{font-size:16px;margin-bottom:10px}
 a{color:var(--azul)}
 
 /* login */
-.login{min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#14213d,#26345a)}
-.login-card{background:#fff;padding:32px;border-radius:14px;width:360px;display:flex;flex-direction:column;gap:12px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
-.login-card .marca{margin-bottom:8px}
+.login{min-height:100vh;display:flex;flex-direction:column;gap:28px;align-items:center;justify-content:center;padding:24px;background:linear-gradient(160deg,#2d386d 0%,#232c58 100%)}
+.login-logo{width:min(380px,86vw);height:auto}
+.login-card{background:#fff;padding:28px 32px 24px;border-radius:14px;width:min(360px,100%);display:flex;flex-direction:column;gap:12px;box-shadow:0 10px 30px rgba(0,0,0,.25);border-top:4px solid var(--primaria)}
+.login-titulo{margin-bottom:4px}
+.login-titulo b{display:block;font-size:17px;color:var(--marca-azul)}
+.login-titulo small{color:var(--suave);font-size:12px}
+.marca-lateral{padding:18px 16px 12px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid rgba(255,255,255,.1)}
+.marca-lateral img{width:100%;max-width:200px;height:auto}
+.marca-lateral small{color:#aab3cf;font-size:12px}
+.marca-impressao{height:46px;width:auto;display:block;margin-bottom:8px}
 .marca{display:flex;gap:10px;align-items:center}
 .marca b{display:block;font-size:17px}
 .marca small{color:var(--suave);font-size:12px}
@@ -29,7 +38,7 @@ a{color:var(--azul)}
 .lateral .marca b{color:#fff}
 .lateral .marca small{color:#93a0ba}
 #menu{flex:1;padding:4px 8px}
-.menu-grupo{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#7f8bab;margin:14px 10px 4px}
+.menu-grupo{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#97a1c4;margin:14px 10px 4px}
 .menu-item{display:block;padding:8px 10px;border-radius:8px;color:var(--lateral-t);text-decoration:none;font-size:13.5px}
 .menu-item:hover{background:rgba(255,255,255,.07);color:#fff}
 .menu-item.ativo{background:var(--primaria);color:#fff}
@@ -39,8 +48,8 @@ a{color:var(--azul)}
 .ao-vivo.on{color:#4ade80}
 .ao-vivo.off{color:#f87171}
 .conteudo{flex:1;min-width:0}
-.topo{display:flex;align-items:center;gap:12px;padding:14px 24px;background:#fff;border-bottom:1px solid var(--borda);position:sticky;top:0;z-index:5}
-.topo h1{font-size:18px;flex:1}
+.topo{display:flex;align-items:center;gap:12px;padding:14px 24px;background:#fff;border-bottom:3px solid var(--primaria);position:sticky;top:0;z-index:5}
+.topo h1{font-size:18px;flex:1;color:var(--marca-azul)}
 .usuario{color:var(--suave);font-size:13px}
 .menu-mobile{display:none}
 .tela{padding:20px 24px}
@@ -72,7 +81,7 @@ a{color:var(--azul)}
 .btn.largo{width:100%;padding:11px}
 label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--suave);font-weight:500}
 input,select,textarea{font:inherit;color:var(--texto);border:1px solid var(--borda);border-radius:8px;padding:8px 10px;background:#fff;min-width:0}
-input:focus,select:focus,textarea:focus{outline:2px solid #fbd3ad;border-color:var(--primaria)}
+input:focus,select:focus,textarea:focus{outline:2px solid #fbd9b8;border-color:var(--primaria)}
 textarea{min-height:70px;resize:vertical}
 label.check{flex-direction:row;align-items:center;gap:8px;color:var(--texto)}
 .tabela-wrap{overflow:auto;border:1px solid var(--borda);border-radius:var(--raio);background:#fff}
@@ -138,7 +147,7 @@ tfoot td{font-weight:700;background:#f8fafc}
   .tela{padding:14px}
 }
 /* checklist */
-.ck-grupo td{background:#eef1f6;font-weight:600;color:#14213d}
+.ck-grupo td{background:#eef1f6;font-weight:600;color:var(--marca-azul)}
 .seg{display:inline-flex;border:1px solid #d6dbe4;border-radius:8px;overflow:hidden}
 .seg button{border:0;background:#fff;padding:5px 9px;font-size:12px;cursor:pointer;border-right:1px solid #d6dbe4;color:#4a5263}
 .seg button:last-child{border-right:0}

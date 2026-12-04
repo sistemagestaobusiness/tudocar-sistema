@@ -17,7 +17,7 @@ if (/service_role|sb_secret_/i.test(key)) {
 const config = {
   url,
   key,
-  empresa: process.env.EMPRESA || 'Tudocar',
+  empresa: process.env.EMPRESA || 'Centro Automotivo Tudocar',
   fuso: process.env.FUSO || 'America/Sao_Paulo'
 };
 writeFileSync('app/js/config.js', `export const CONFIG = ${JSON.stringify(config, null, 2)};\n`);

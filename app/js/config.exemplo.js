@@ -4,6 +4,6 @@
 export const CONFIG = {
   url: 'https://SEU-PROJETO.supabase.co',
   key: 'sb_publishable_...',
-  empresa: 'Tudocar',
+  empresa: 'Centro Automotivo Tudocar',
   fuso: 'America/Sao_Paulo'
 };

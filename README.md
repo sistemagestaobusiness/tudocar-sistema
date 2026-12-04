@@ -1,4 +1,4 @@
-# Tudocar · Gestão
+# Centro Automotivo Tudocar · Gestão
 
 Sistema de gestão web (oficina, autopeças/balcão e estética) sobre Supabase.
 

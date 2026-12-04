@@ -190,7 +190,7 @@ export function montarChecklist(ctx, ordemId) {
     const urg = itens.filter(i => i.status === 'urgente'), at = itens.filter(i => i.status === 'atencao');
     const total = [...urg, ...at].filter(i => i.decisao !== 'recusado').reduce((s, i) => s + Number(i.valor_estimado), 0);
     const veic = [ordem.veiculos?.modelo, ordem.veiculos?.placa].filter(Boolean).join(' placa ');
-    const txt = `Olá, ${(ordem.clientes?.nome || '').split(' ')[0]}! Aqui é da Tudocar.\nFizemos a avaliação do seu veículo${veic ? ' (' + veic + ')' : ''} na OS nº ${ordem.numero}:\n\n`
+    const txt = `Olá, ${(ordem.clientes?.nome || '').split(' ')[0]}! Aqui é do Centro Automotivo Tudocar.\nFizemos a avaliação do seu veículo${veic ? ' (' + veic + ')' : ''} na OS nº ${ordem.numero}:\n\n`
       + (urg.length ? `🔴 URGENTE (recomendamos fazer agora):\n${textoProblemas(urg)}\n\n` : '')
       + (at.length ? `🟡 ATENÇÃO (programar em breve):\n${textoProblemas(at)}\n\n` : '')
       + (!urg.length && !at.length ? '✅ Todos os itens verificados estão OK.\n\n' : `Total sugerido: ${R$(total)}\n\n`)
@@ -202,7 +202,8 @@ export function montarChecklist(ctx, ordemId) {
     const porModelo = {}; itens.forEach(i => { (porModelo[i.modelo] = porModelo[i.modelo] || []).push(i); });
     const v = ordem.veiculos || {};
     const html = `<div class="ck-relatorio">
-      <h2 style="margin:0">Tudocar · Relatório de inspeção</h2>
+      <img src="img/logo-escuro.png" class="marca-impressao" alt="Centro Automotivo Tudocar">
+      <h2 style="margin:0">Relatório de inspeção</h2>
       <p>OS nº <b>${ordem.numero}</b> · ${dataHoraBR(ordem.data_abertura)}<br>Cliente: <b>${esc(ordem.clientes?.nome || '—')}</b> ${esc(ordem.clientes?.telefone || '')}<br>
       Veículo: <b>${esc([v.marca, v.modelo, v.ano].filter(Boolean).join(' ') || '—')}</b> · placa <b>${esc(v.placa || '—')}</b>${ordem.km ? ' · ' + N(ordem.km) + ' km' : ''}</p>
       ${Object.entries(porModelo).map(([mod, lst]) => {
@@ -217,7 +218,7 @@ export function montarChecklist(ctx, ordemId) {
       <p style="margin-top:16px">Total dos itens com problema: <b>${R$(itens.filter(i => PROBLEMA(i.status) && i.decisao !== 'recusado').reduce((s, i) => s + Number(i.valor_estimado), 0))}</b>
         · Aprovado: <b>${R$(itens.filter(i => i.decisao === 'aprovado').reduce((s, i) => s + Number(i.valor_estimado), 0))}</b></p>
       <p style="font-size:12px" class="suave">Valores estimados, sujeitos à confirmação após desmontagem. Itens recusados ficam registrados para acompanhamento.</p>
-      <div class="grade g2" style="margin-top:40px"><div>______________________________<br>Cliente</div><div>______________________________<br>Responsável Tudocar</div></div></div>`;
+      <div class="grade g2" style="margin-top:40px"><div>______________________________<br>Cliente</div><div>______________________________<br>Responsável · Centro Automotivo Tudocar</div></div></div>`;
     abrirModal({ titulo: 'Relatório de inspeção', largo: true, corpo: html, botoes: [{ texto: 'Fechar' }, { texto: 'Imprimir', classe: 'primario', acao: () => { imprimirModal(); return false; } }] });
   };
 

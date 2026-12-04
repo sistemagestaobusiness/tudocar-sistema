@@ -161,7 +161,7 @@ async function rota(soPermissao = false) {
   document.querySelectorAll('.menu-item').forEach(a => a.classList.toggle('ativo', a.dataset.tela === cod));
   document.querySelector('.lateral').classList.remove('aberta');
   const t = estado.listaTelas.find(x => x.codigo === cod);
-  $('#titulo-tela').textContent = t?.nome || 'Tudocar';
+  $('#titulo-tela').textContent = t?.nome || 'Centro Automotivo Tudocar';
   if (ctxAtual) ctxAtual.destruir();
   const cont = $('#tela'); cont.innerHTML = '<div class="vazio">Carregando…</div>';
   ctxAtual = criarCtx(cont); ctxAtual.cod = cod;

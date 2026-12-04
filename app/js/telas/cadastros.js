@@ -30,7 +30,7 @@ export async function clientes(ctx) {
       { nome: 'telefone', rotulo: 'Telefone / WhatsApp', tipo: 'tel' },
       { nome: 'cpf_cnpj', rotulo: 'CPF / CNPJ' },
       { nome: 'email', rotulo: 'E-mail', tipo: 'email' },
-      { nome: 'origem_canal', rotulo: 'Como conheceu a Tudocar', tipo: 'select', opcoes: canais.map(c => ({ v: c.codigo, t: c.nome })) },
+      { nome: 'origem_canal', rotulo: 'Como conheceu o Centro Automotivo Tudocar', tipo: 'select', opcoes: canais.map(c => ({ v: c.codigo, t: c.nome })) },
       { nome: 'endereco', rotulo: 'Endereço' },
       { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea' }
     ],
