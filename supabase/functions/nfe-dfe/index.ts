@@ -1,0 +1,207 @@
+// Edge Function nfe-dfe · Centro Automotivo Tudocar
+// Consulta as NF-e recebidas pelo CNPJ da empresa (Distribuição DF-e do Ambiente Nacional), dá a Ciência da Operação
+// quando o usuário pede e guarda tudo nas tabelas nfe_*. NÃO emite nota.
+//
+// Ações (POST JSON {acao, ...}):
+//   status               → mostra o certificado instalado e testa a conexão (não consulta documentos)
+//   instalar_certificado → {pfx (base64), senha, uf}  só gestor; grava no Vault
+//   consultar            → busca documentos novos a partir do último NSU (respeita o limite de 1 por hora)
+//   manifestar           → {chave} Ciência da Operação (libera o XML completo)
+//   baixar_xml           → {chave} pede o XML completo de uma nota já com ciência
+// Chamada pelo agendamento (pg_cron) com o cabeçalho x-cron-token (gerado no Vault; ninguém digita).
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { abrirPfx, eventoCienciaAssinado, type Certificado } from './cert.ts';
+import { gunzipBase64, lerDocumento, lerRetornoDist, lerRetornoEvento } from './xml.ts';
+import { ACTION_DIST, ACTION_EVENTO, envelopeDist, envelopeEvento, postSoap, testarConexao, URL_DIST, URL_EVENTO } from './sefaz.ts';
+
+const URL = Deno.env.get('SUPABASE_URL')!;
+const segredos = (() => { try { return JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}'); } catch { return {}; } })();
+const publicas = (() => { try { return JSON.parse(Deno.env.get('SUPABASE_PUBLISHABLE_KEYS') || '{}'); } catch { return {}; } })();
+const CHAVE_SERVICO = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || segredos.default;
+const CHAVE_PUBLICA = Deno.env.get('SUPABASE_ANON_KEY') || publicas.default || Deno.env.get('SUPABASE_PUBLISHABLE_KEY');
+const ORIGENS = ['https://tudocar.pages.dev', 'http://localhost:5500', 'http://127.0.0.1:5500', 'http://localhost:5502', 'http://127.0.0.1:5502'];
+const MAX_PAGINAS = 30;      // cada página traz até 50 documentos
+const ESPERA_MIN = 61;       // minutos de espera quando não há documento novo (regra da SEFAZ: 1 hora)
+
+const admin = createClient(URL, CHAVE_SERVICO, { auth: { persistSession: false } });
+
+function cors(req: Request) {
+  const o = req.headers.get('origin') || '';
+  const permitido = ORIGENS.includes(o) || /^https:\/\/[a-z0-9-]+\.tudocar\.pages\.dev$/.test(o);
+  return {
+    'Access-Control-Allow-Origin': permitido ? o : ORIGENS[0],
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Vary': 'Origin',
+  };
+}
+const json = (req: Request, corpo: unknown, status = 200) =>
+  new Response(JSON.stringify(corpo), { status, headers: { ...cors(req), 'Content-Type': 'application/json; charset=utf-8' } });
+
+async function rpc<T = any>(cli: SupabaseClient, fn: string, args: Record<string, unknown> = {}): Promise<T> {
+  const { data, error } = await cli.rpc(fn, args);
+  if (error) throw new Error(error.message);
+  return data as T;
+}
+
+// Quem está chamando: agendamento (token do Vault) ou usuário logado com permissão na tela
+async function identificar(req: Request, acao: string): Promise<{ origem: string; usuario: string }> {
+  const token = req.headers.get('x-cron-token');
+  if (token) {
+    if (acao === 'consultar' && await rpc<boolean>(admin, 'fn_nfe_srv_cron_ok', { p_token: token })) return { origem: 'automatica', usuario: 'agendamento' };
+    throw new Response('Não autorizado', { status: 401 });
+  }
+  const auth = req.headers.get('authorization') || '';
+  if (!auth.startsWith('Bearer ')) throw new Response('Entre no sistema.', { status: 401 });
+  const usuario = createClient(URL, CHAVE_PUBLICA, { global: { headers: { Authorization: auth } }, auth: { persistSession: false } });
+  const { data: u } = await usuario.auth.getUser(auth.slice(7));
+  if (!u?.user) throw new Response('Sessão expirada. Entre novamente.', { status: 401 });
+  const pode = await rpc<boolean>(usuario, 'fn_nfe_pode', { p_acao: acao === 'instalar_certificado' ? 'certificado' : acao });
+  if (!pode) throw new Response(acao === 'instalar_certificado' ? 'Só o gestor instala o certificado.' : 'Sem permissão.', { status: 403 });
+  return { origem: 'manual', usuario: (u.user.email || u.user.id).toLowerCase() };
+}
+
+async function certificadoInstalado(): Promise<{ cert: Certificado; config: any }> {
+  const r = await rpc<any>(admin, 'fn_nfe_srv_certificado');
+  // alternativa: certificado como secret da Edge Function (NFE_PFX_BASE64 / NFE_PFX_SENHA)
+  const pfx = r?.pfx || Deno.env.get('NFE_PFX_BASE64');
+  const senha = r?.pfx ? r?.senha : Deno.env.get('NFE_PFX_SENHA');
+  if (!pfx || senha == null) throw new Error('Certificado ainda não instalado.');
+  const cert = abrirPfx(pfx, senha);
+  if (new Date(cert.validade) < new Date()) throw new Error(`Certificado vencido em ${cert.validade.slice(0, 10)}. Instale o novo.`);
+  return { cert, config: r.config };
+}
+
+async function gravarDocumentos(docs: { nsu: string; schema: string; b64: string }[]) {
+  let n = 0;
+  for (const d of docs) {
+    const xml = await gunzipBase64(d.b64);
+    const doc = lerDocumento(d.schema, xml);
+    if (!doc) continue;
+    await rpc(admin, 'fn_nfe_srv_documento', { p_tipo: doc.tipo, p_nsu: d.nsu, p_d: doc.dados, p_xml: doc.tipo === 'resNFe' || doc.tipo === 'procNFe' ? xml : null });
+    n++;
+  }
+  return n;
+}
+
+// ===================== ações =====================
+async function consultar(origem: string, usuario: string) {
+  const res = await rpc<any>(admin, 'fn_nfe_srv_reservar', { p_origem: origem });
+  if (!res.ok) return { ok: false, motivo: res.motivo, proxima: res.proxima };
+  const cfg = res.config;
+  let ult = cfg.ult_nsu as string, max = cfg.max_nsu as string | null, cstat: string | null = null, motivo = '', docs = 0, espera = ESPERA_MIN;
+  try {
+    const { cert } = await certificadoInstalado();
+    for (let pag = 0; pag < MAX_PAGINAS; pag++) {
+      const r = await postSoap(URL_DIST[cfg.ambiente as 1 | 2], envelopeDist({ tpAmb: cfg.ambiente, uf: cfg.uf, cnpj: cfg.cnpj, ultNSU: ult }), ACTION_DIST, cert);
+      if (r.status !== 200) { cstat = 'HTTP ' + r.status; motivo = r.corpo.slice(0, 300); break; }
+      const ret = lerRetornoDist(r.corpo);
+      cstat = ret.cStat; motivo = ret.xMotivo;
+      if (ret.ultNSU) ult = ret.ultNSU;
+      if (ret.maxNSU) max = ret.maxNSU;
+      if (ret.cStat === '138') {
+        docs += await gravarDocumentos(ret.docs);
+        await rpc(admin, 'fn_nfe_srv_salvar_nsu', { p_ult: ult, p_max: max }); // salva o NSU a cada página
+        if (max && Number(ult) < Number(max)) { espera = 0; continue; }  // ainda há documentos: pode seguir na hora
+        espera = ESPERA_MIN; break;
+      }
+      // 137 = nenhum documento; 656 = consumo indevido (bloqueio de 1 h); outros: aguarda 1 h por segurança
+      espera = ESPERA_MIN; break;
+    }
+  } catch (e) {
+    cstat = cstat ?? 'ERRO'; motivo = (e as Error).message.slice(0, 500);
+    espera = cstat === 'ERRO' ? 15 : ESPERA_MIN;
+  } finally {
+    await rpc(admin, 'fn_nfe_srv_finalizar', { p_origem: origem, p_cstat: cstat, p_motivo: motivo, p_ult: ult, p_max: max, p_docs: docs, p_espera_min: espera, p_usuario: usuario });
+  }
+  return { ok: cstat === '137' || cstat === '138', cstat, motivo, documentos: docs, ult_nsu: ult, max_nsu: max };
+}
+
+async function manifestar(chave: string, usuario: string) {
+  if (!/^\d{44}$/.test(chave)) throw new Error('Chave inválida.');
+  const { data: n } = await admin.from('nfe_recebidas').select('chave, manifestacao, situacao').eq('chave', chave).maybeSingle();
+  if (!n) throw new Error('Nota não encontrada.');
+  if (n.manifestacao === 'ciencia') return { ok: true, motivo: 'Ciência já registrada.' };
+  const { cert, config } = await certificadoInstalado();
+  const ev = eventoCienciaAssinado(cert, { chave, cnpj: config.cnpj, tpAmb: config.ambiente });
+  let ultimoErro = '';
+  for (const url of URL_EVENTO[config.ambiente as 1 | 2]) {
+    let r;
+    try { r = await postSoap(url, envelopeEvento(ev.xml), ACTION_EVENTO, cert); }
+    catch (e) { ultimoErro = (e as Error).message; continue; }   // não conectou: tenta o outro endereço
+    if (r.status === 404) { ultimoErro = 'HTTP 404 em ' + url; continue; }
+    if (r.status !== 200) { ultimoErro = `HTTP ${r.status}: ${r.corpo.slice(0, 200)}`; break; }
+    const ret = lerRetornoEvento(r.corpo);
+    // 135 registrado; 136 registrado sem vínculo; 573 já registrado antes (ex.: pelo outro sistema)
+    const ok = ret.cStatLote === '128' && ['135', '136', '573'].includes(String(ret.cStat));
+    const msg = ok ? `Ciência registrada (${ret.cStat} ${ret.xMotivo}${ret.protocolo ? ', protocolo ' + ret.protocolo : ''})`
+                   : `${ret.cStat ?? ret.cStatLote} ${ret.xMotivo ?? ret.xMotivoLote}`;
+    await rpc(admin, 'fn_nfe_srv_manifestada', { p_chave: chave, p_ok: ok, p_msg: msg, p_usuario: usuario });
+    return { ok, motivo: msg };
+  }
+  await rpc(admin, 'fn_nfe_srv_manifestada', { p_chave: chave, p_ok: false, p_msg: ultimoErro.slice(0, 400), p_usuario: usuario });
+  return { ok: false, motivo: ultimoErro };
+}
+
+async function baixarXml(chave: string, usuario: string) {
+  const res = await rpc<any>(admin, 'fn_nfe_srv_reservar_chave', { p_chave: chave });
+  if (!res.ok) return { ok: false, motivo: res.motivo };
+  const cfg = res.config;
+  const { cert } = await certificadoInstalado();
+  const r = await postSoap(URL_DIST[cfg.ambiente as 1 | 2], envelopeDist({ tpAmb: cfg.ambiente, uf: cfg.uf, cnpj: cfg.cnpj, chave }), ACTION_DIST, cert);
+  if (r.status !== 200) throw new Error('SEFAZ respondeu HTTP ' + r.status);
+  const ret = lerRetornoDist(r.corpo);
+  let docs = 0;
+  if (ret.cStat === '138') docs = await gravarDocumentos(ret.docs);
+  if (ret.cStat === '656') {
+    await rpc(admin, 'fn_nfe_srv_finalizar', { p_origem: 'chave', p_cstat: ret.cStat, p_motivo: ret.xMotivo, p_ult: null, p_max: null, p_docs: 0, p_espera_min: ESPERA_MIN, p_usuario: usuario });
+  } else {
+    await admin.from('nfe_consultas').insert({ origem: 'chave', cstat: ret.cStat, motivo: `${chave}: ${ret.xMotivo}`, documentos: docs, usuario });
+  }
+  return { ok: ret.cStat === '138', cstat: ret.cStat, motivo: ret.xMotivo, documentos: docs };
+}
+
+async function instalarCertificado(corpo: any, usuario: string) {
+  const pfx = String(corpo.pfx || ''), senha = String(corpo.senha ?? ''), uf = String(corpo.uf || '');
+  if (!pfx) throw new Error('Escolha o arquivo .pfx do certificado.');
+  if (!/^\d{2}$/.test(uf)) throw new Error('Escolha a UF da empresa.');
+  if (pfx.length > 200_000) throw new Error('Arquivo grande demais para ser um certificado A1.');
+  const cert = abrirPfx(pfx, senha);
+  if (new Date(cert.validade) < new Date()) throw new Error(`Este certificado venceu em ${cert.validade.slice(0, 10)}.`);
+  if (!cert.cnpj) throw new Error('Não encontrei o CNPJ dentro do certificado. Confira se é o e-CNPJ (A1) da empresa.');
+  await rpc(admin, 'fn_nfe_srv_certificado_gravar', { p_pfx: pfx.replace(/\s/g, ''), p_senha: senha, p_titular: cert.titular, p_cnpj: cert.cnpj,
+    p_validade: cert.validade, p_uf: uf, p_usuario: usuario });
+  return { ok: true, titular: cert.titular, cnpj: cert.cnpj, validade: cert.validade };
+}
+
+async function status() {
+  try {
+    const { cert, config } = await certificadoInstalado();
+    let conexao: any;
+    try { conexao = await testarConexao(config.ambiente, cert); } catch (e) { conexao = { ok: false, erro: (e as Error).message }; }
+    return { ok: true, certificado: { titular: cert.titular, cnpj: cert.cnpj, validade: cert.validade }, cnpj_config: config.cnpj, uf: config.uf, conexao };
+  } catch (e) {
+    return { ok: false, motivo: (e as Error).message };
+  }
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors(req) });
+  if (req.method !== 'POST') return json(req, { ok: false, motivo: 'Use POST.' }, 405);
+  try {
+    const corpo = await req.json().catch(() => ({}));
+    const acao = String(corpo.acao || '');
+    if (!['status', 'instalar_certificado', 'consultar', 'manifestar', 'baixar_xml'].includes(acao)) return json(req, { ok: false, motivo: 'Ação inválida.' }, 400);
+    const quem = await identificar(req, acao);
+    if (acao === 'status') return json(req, await status());
+    if (acao === 'instalar_certificado') return json(req, await instalarCertificado(corpo, quem.usuario));
+    if (acao === 'consultar') return json(req, await consultar(quem.origem, quem.usuario));
+    if (acao === 'manifestar') return json(req, await manifestar(String(corpo.chave || ''), quem.usuario));
+    if (acao === 'baixar_xml') return json(req, await baixarXml(String(corpo.chave || ''), quem.usuario));
+  } catch (e) {
+    if (e instanceof Response) return json(req, { ok: false, motivo: await e.text() }, e.status);
+    console.error('nfe-dfe:', (e as Error).message);
+    return json(req, { ok: false, motivo: (e as Error).message }, 400);
+  }
+  return json(req, { ok: false }, 400);
+});

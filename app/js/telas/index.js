@@ -5,12 +5,13 @@ import { financeiro, fluxo, conciliacao, dre } from './financeiro.js';
 import { painel, indicadores, marketing } from './gestao.js';
 import { usuarios, seguranca, auditoria } from './sistema.js';
 import { trib_apuracao, trib_notas, trib_obrigacoes } from './tributario.js';
+import { notas_entrada } from './notas_entrada.js';
 
 export const TELAS = {
   painel, ordens, agenda, pdv, caixa,
   clientes, produtos, servicos, fornecedores, estoque, funcionarios,
   folha, comissoes,
-  financeiro, fluxo, conciliacao, dre,
+  financeiro, fluxo, conciliacao, dre, notas_entrada,
   indicadores, marketing,
   trib_apuracao, trib_notas, trib_obrigacoes,
   usuarios, seguranca, auditoria
