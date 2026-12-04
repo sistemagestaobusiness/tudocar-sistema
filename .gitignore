@@ -3,6 +3,9 @@ app/js/config.js
 .env
 .env.*
 .claude/
+propostas/
+importacoes/
+app/_import/
 .wrangler/
 node_modules/
 *.log

@@ -2,6 +2,11 @@ import { sb, q, rpc, esc, h, R$, N, numero, dataBR, dataHoraBR, hojeISO, addDias
   abrirModal, fecharModal, formulario, lerFormulario, tabelaHTML, tagStatus, TIPO_ORDEM, STATUS_ORDEM, confirmar, perguntar } from '../core.js';
 import { painelVeiculos } from './cadastros.js';
 import { montarChecklist } from './checklist.js';
+import { abrirImportacaoOS } from './importar_oi.js';
+
+const pct = (v, b) => b > 0 ? (v / b * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%' : '—';
+const placaDe = o => o.veiculos?.placa || o.placa || '';
+const veiculoDe = o => o.veiculos ? [o.veiculos.marca, o.veiculos.modelo, o.veiculos.ano].filter(Boolean).join(' ') : (o.veiculo_desc || '');
 
 const ABERTOS = ['orcamento', 'agendada', 'aberta', 'em_execucao', 'aguardando_peca'];
 const param = k => new URLSearchParams(location.hash.split('?')[1] || '').get(k);
@@ -81,17 +86,18 @@ export async function ordens(ctx) {
     <label>Tipo<select data-tp><option value="">Todos</option>${Object.entries(TIPO_ORDEM).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
     <label>De<input type="date" data-de value="${addDias(hojeISO(), -90)}"></label><label>Até<input type="date" data-ate value="${hojeISO()}"></label>
     <label style="min-width:220px">Buscar<input type="search" data-busca placeholder="Nº, cliente ou placa"></label>
-    <span class="espaco"></span>${pode('ordens', 'agenda') ? '<button class="btn primario" data-nova>+ Nova OS</button>' : ''}</div>
+    <span class="espaco"></span>${pode('financeiro', 'ordens') ? '<button class="btn" data-importar>Importar do Oficina Inteligente</button>' : ''}
+    ${pode('ordens', 'agenda') ? '<button class="btn primario" data-nova>+ Nova OS</button>' : ''}</div>
     <div class="kpis" data-resumo></div><div data-lista></div>`;
   let linhas = [];
   const desenhar = () => {
     const t = el.querySelector('[data-busca]').value.toLowerCase().trim();
-    const f = linhas.filter(o => !t || String(o.numero) === t || (o.clientes?.nome || '').toLowerCase().includes(t) || (o.veiculos?.placa || '').toLowerCase().includes(t));
+    const f = linhas.filter(o => !t || String(o.numero) === t || (o.clientes?.nome || '').toLowerCase().includes(t) || placaDe(o).toLowerCase().includes(t));
     const cont = el.querySelector('[data-lista]');
     cont.innerHTML = tabelaHTML(f, [
-      { t: 'Nº', v: o => `<b>${o.numero}</b>` }, { t: 'Tipo', v: o => TIPO_ORDEM[o.tipo] },
-      { t: 'Cliente', v: o => esc(o.clientes?.nome || '') }, { t: 'Veículo', v: o => esc([o.veiculos?.placa, o.veiculos?.modelo].filter(Boolean).join(' ')) },
-      { t: 'Responsável', v: o => esc(o.funcionarios?.nome || '') }, { t: 'Situação', v: o => tagStatus(o.status) },
+      { t: 'Nº', v: o => `<b>${o.numero}</b>${o.origem === 'importacao' ? ' <span class="tag" title="Importada do Oficina Inteligente">OI</span>' : ''}` }, { t: 'Tipo', v: o => TIPO_ORDEM[o.tipo] },
+      { t: 'Cliente', v: o => esc(o.clientes?.nome || '') }, { t: 'Veículo', v: o => esc([placaDe(o), o.veiculos?.modelo || o.veiculo_desc].filter(Boolean).join(' ')) },
+      { t: 'Responsável', v: o => esc(o.funcionarios?.nome || o.responsavel_nome || '') }, { t: 'Situação', v: o => tagStatus(o.status) },
       { t: 'Abertura', v: o => dataBR(o.data_abertura) }, { t: 'Agendada', v: o => o.data_agendada ? dataHoraBR(o.data_agendada) : '' },
       { t: 'Total', v: o => R$(o.total), num: true, total: l => R$(l.reduce((s, o) => s + Number(o.total), 0)) }
     ], { clicavel: true, rodape: true, vazio: 'Nenhuma ordem encontrada.' });
@@ -116,28 +122,35 @@ export async function ordens(ctx) {
   el.querySelectorAll('select, input[type=date]').forEach(i => i.onchange = carregar);
   el.querySelector('[data-busca]').oninput = desenhar;
   const bn = el.querySelector('[data-nova]'); if (bn) bn.onclick = () => novaOrdem();
+  const bi = el.querySelector('[data-importar]'); if (bi) bi.onclick = () => abrirImportacaoOS();
   ctx.vivo(['ordens', 'clientes', 'veiculos'], carregar);
   await carregar();
 }
 
 async function detalheOrdem(ctx, id) {
   const el = ctx.el;
-  const [servicos, produtos, funcs, formas] = await Promise.all([
+  const [servicos, produtos, funcs, formas, areas] = await Promise.all([
     lista('servicos', { ordem: 'descricao', filtro: { ativo: true } }), lista('produtos', { ordem: 'descricao', filtro: { ativo: true } }),
-    lista('funcionarios', { filtro: { ativo: true } }), lista('formas_pagamento', { ordem: 'ordem', filtro: { ativo: true } })]);
-  let o, itens, pags;
+    lista('funcionarios', { filtro: { ativo: true } }), lista('formas_pagamento', { ordem: 'ordem', filtro: { ativo: true } }),
+    lista('areas_negocio', { ordem: 'ordem', filtro: { ativo: true } })]);
+  const nomeArea = c => areas.find(a => a.codigo === c)?.nome || c || '';
+  const verCusto = pode('financeiro');
+  let o, itens, pags, recs = [];
   const ck = montarChecklist(ctx, id);
   const carregar = async () => {
     try {
-      [o, itens, pags] = await Promise.all([
+      [o, itens, pags, recs] = await Promise.all([
         q(sb.from('ordens').select('*, clientes(id, nome, telefone), veiculos(placa, marca, modelo, ano, cor), funcionarios(nome)').eq('id', id).single()),
         q(sb.from('ordem_itens').select('*, funcionarios(nome)').eq('ordem_id', id).order('created_at')),
-        q(sb.from('ordem_pagamentos').select('*, formas_pagamento(nome)').eq('ordem_id', id).order('criado_em'))]);
+        q(sb.from('ordem_pagamentos').select('*, formas_pagamento(nome)').eq('ordem_id', id).order('criado_em')),
+        pode('financeiro') ? q(sb.from('lancamentos').select('id, tipo, descricao, valor, vencimento, data_pagamento, status, forma_pagamento, origem')
+          .eq('ordem_id', id).is('excluido_em', null).order('vencimento')) : Promise.resolve([])]);
       desenhar();
     } catch (e) { erro(e); el.innerHTML = '<div class="card">Ordem não encontrada ou sem permissão. <a href="#/ordens">Voltar</a></div>'; }
   };
   const desenhar = () => {
-    const trav = o.faturada || o.status === 'cancelada';
+    const importada = o.origem === 'importacao';
+    const trav = o.faturada || o.status === 'cancelada' || importada;
     const pago = pags.reduce((s, p) => s + Number(p.valor), 0);
     const rotulo = (o.tipo === 'balcao' ? 'Venda' : o.tipo === 'estetica' ? 'Estética' : 'OS') + ' nº ' + o.numero;
     document.getElementById('titulo-tela').textContent = rotulo;
@@ -150,30 +163,38 @@ async function detalheOrdem(ctx, id) {
       ${!trav && o.status === 'em_execucao' ? `<button class="btn" data-st="aguardando_peca">Aguardando peça</button>` : ''}
       ${!trav ? `<button class="btn verde" data-st="concluida">Concluir e faturar</button>` : ''}
       ${o.faturada && o.status === 'concluida' ? `<button class="btn verde" data-st="entregue">Marcar como entregue</button>` : ''}
-      ${o.faturada ? `<button class="btn" data-reabrir="aberta">Reabrir</button>` : ''}
-      ${o.status !== 'cancelada' ? `<button class="btn perigo" data-cancelar>Cancelar</button>` : ''}
+      ${o.faturada && !importada ? `<button class="btn" data-reabrir="aberta">Reabrir</button>` : ''}
+      ${o.status !== 'cancelada' && !importada ? `<button class="btn perigo" data-cancelar>Cancelar</button>` : ''}
     </div>
+    ${importada ? `<div class="card" style="border-left:4px solid var(--primaria)"><b>OS importada do Oficina Inteligente.</b>
+      Enquanto o PDV não entra, a OS é feita lá: para mudar algo, altere no Oficina Inteligente e importe de novo (a OS é atualizada, sem duplicar).
+      Os valores recebidos vêm do contas a receber de lá, ligados a esta OS pelo número.</div>` : ''}
     <div class="card"><div class="linha"><h2 style="margin:0">${rotulo}</h2>${tagStatus(o.status)}<span class="tag">${TIPO_ORDEM[o.tipo]}</span>
       ${o.faturada ? '<span class="tag verde">faturada</span>' : ''}<span class="direita suave">Aberta em ${dataHoraBR(o.data_abertura)}</span></div>
       <div class="grade g4" style="margin-top:12px">
         <div><small class="suave">Cliente</small><br><b>${esc(o.clientes?.nome || '—')}</b><br>${esc(o.clientes?.telefone || '')}</div>
-        <div><small class="suave">Veículo</small><br><b>${esc(o.veiculos?.placa || '—')}</b><br>${esc([o.veiculos?.marca, o.veiculos?.modelo, o.veiculos?.ano].filter(Boolean).join(' '))}${o.km ? ' · ' + N(o.km) + ' km' : ''}</div>
-        <div><small class="suave">Responsável</small><br><b>${esc(o.funcionarios?.nome || '—')}</b></div>
+        <div><small class="suave">Veículo</small><br><b>${esc(placaDe(o) || '—')}</b><br>${esc(veiculoDe(o))}${o.km ? ' · ' + N(o.km) + ' km' : ''}</div>
+        <div><small class="suave">Responsável</small><br><b>${esc(o.funcionarios?.nome || o.responsavel_nome || '—')}</b>${o.pesquisa ? `<br><small class="suave">Como conheceu: ${esc(o.pesquisa)}</small>` : ''}</div>
         <div><small class="suave">${o.data_agendada ? 'Agendada para' : 'Concluída em'}</small><br><b>${o.data_agendada ? dataHoraBR(o.data_agendada) : (o.data_conclusao ? dataHoraBR(o.data_conclusao) : '—')}</b></div>
       </div>
       ${o.problema ? `<p><small class="suave">Solicitação</small><br>${esc(o.problema)}</p>` : ''}
       ${o.observacoes ? `<p style="white-space:pre-line"><small class="suave">Observações</small><br>${esc(o.observacoes)}</p>` : ''}
     </div>
-    ${o.tipo !== 'balcao' ? '<div class="card" data-checklist></div>' : ''}
+    ${o.tipo !== 'balcao' && !importada ? '<div class="card" data-checklist></div>' : ''}
     <div class="card"><h2>Serviços e peças</h2>
       ${tabelaHTML(itens, [
         { t: 'Tipo', v: i => i.tipo === 'servico' ? '<span class="tag azul">Serviço</span>' : '<span class="tag laranja">Peça</span>' },
-        { t: 'Descrição', v: i => esc(i.descricao) }, { t: 'Executor', v: i => esc(i.funcionarios?.nome || '') },
+        { t: 'Área', v: i => esc(nomeArea(i.area)) },
+        { t: 'Descrição', v: i => esc(i.descricao) + (i.codigo ? ` <small class="suave">[${esc(i.codigo)}]</small>` : '') },
+        { t: 'Executor', v: i => esc(i.funcionarios?.nome || i.executor_nome || '') },
         { t: 'Qtd', v: i => N(i.quantidade), num: true }, { t: 'Valor un.', v: i => R$(i.valor_unit), num: true }, { t: 'Total', v: i => `<b>${R$(i.total)}</b>`, num: true },
+        ...(verCusto ? [{ t: 'Custo', v: i => R$(Number(i.quantidade) * Number(i.custo_unit)), num: true },
+          { t: 'Margem', v: i => pct(Number(i.total) - Number(i.quantidade) * Number(i.custo_unit), Number(i.total)), num: true }] : []),
         { t: '', v: i => trav ? '' : `<button class="btn peq perigo" data-del-item="${i.id}">✕</button>` }
       ], { vazio: 'Nenhum item lançado.' })}
-      ${trav ? '' : `<div class="grade g4" style="margin-top:12px;grid-template-columns:110px 2fr 1fr 80px 110px 1fr auto">
+      ${trav ? '' : `<div class="grade g4" style="margin-top:12px;grid-template-columns:110px 150px 2fr 1fr 80px 110px 1fr auto">
         <label>Tipo<select data-i="tipo"><option value="servico">Serviço</option><option value="peca">Peça</option></select></label>
+        <label>Área<select data-i="area"><option value="">(do cadastro)</option>${areas.map(a => `<option value="${a.codigo}">${esc(a.nome)}</option>`).join('')}</select></label>
         <label>Item<input data-i="item" list="dl-itens" placeholder="Buscar no cadastro ou digitar"><datalist id="dl-itens"></datalist></label>
         <label>Executor<select data-i="func"><option value="">(responsável)</option>${funcs.map(f => `<option value="${f.id}">${esc(f.nome)}</option>`).join('')}</select></label>
         <label>Qtd<input data-i="qtd" type="number" step="any" value="1"></label>
@@ -182,7 +203,7 @@ async function detalheOrdem(ctx, id) {
         <label>&nbsp;<button class="btn primario" data-add-item>Adicionar</button></label></div>`}
     </div>
     <div class="grade g2">
-      <div class="card"><h2>Pagamento</h2>
+      <div class="card" ${importada ? 'hidden' : ''}><h2>Pagamento</h2>
         ${tabelaHTML(pags, [
           { t: 'Forma', v: p => esc(p.formas_pagamento?.nome || p.forma) }, { t: 'Parcelas', v: p => p.parcelas > 1 ? p.parcelas + 'x' : 'à vista' },
           { t: 'Vencimento', v: p => p.vencimento ? dataBR(p.vencimento) : '' }, { t: 'Valor', v: p => R$(p.valor), num: true },
@@ -201,11 +222,20 @@ async function detalheOrdem(ctx, id) {
           <tr><td>Peças</td><td class="num">${R$(o.total_pecas)}</td></tr>
           <tr><td>Desconto</td><td class="num">${trav ? R$(o.desconto) : `<input data-desconto inputmode="decimal" style="width:110px;text-align:right" value="${Number(o.desconto).toFixed(2).replace('.', ',')}">`}</td></tr>
           <tr><td><b>Total</b></td><td class="num total-grande">${R$(o.total)}</td></tr>
-          <tr><td>Pagamentos informados</td><td class="num">${R$(pago)}</td></tr>
-          <tr><td>${pago > o.total + 0.009 ? '<span class="neg">Pagamentos acima do total</span>' : 'Fica a receber'}</td><td class="num"><b>${R$(Math.max(o.total - pago, 0))}</b></td></tr>
+          ${verCusto ? `<tr><td>Custo dos itens</td><td class="num">${R$(o.custo_total)}</td></tr>
+          <tr><td>Margem bruta</td><td class="num"><b>${R$(o.total - o.custo_total)}</b> <small class="suave">${pct(o.total - o.custo_total, o.total)}</small></td></tr>` : ''}
+          ${importada ? '' : `<tr><td>Pagamentos informados</td><td class="num">${R$(pago)}</td></tr>
+          <tr><td>${pago > o.total + 0.009 ? '<span class="neg">Pagamentos acima do total</span>' : 'Fica a receber'}</td><td class="num"><b>${R$(Math.max(o.total - pago, 0))}</b></td></tr>`}
         </tbody></table>
       </div>
-    </div>`;
+    </div>
+    ${pode('financeiro') ? `<div class="card"><h2>Recebimentos no financeiro</h2>
+      ${tabelaHTML(recs, [
+        { t: 'Descrição', v: l => esc(l.descricao) }, { t: 'Forma', v: l => esc(l.forma_pagamento || '') },
+        { t: 'Vencimento', v: l => dataBR(l.vencimento) }, { t: 'Pago em', v: l => l.data_pagamento ? dataBR(l.data_pagamento) : '' },
+        { t: 'Situação', v: l => esc(l.status) },
+        { t: 'Valor', v: l => (l.tipo === 'saida' ? '-' : '') + R$(l.valor), num: true, total: ls => R$(ls.reduce((s, l) => s + (l.tipo === 'saida' ? -1 : 1) * Number(l.valor), 0)) }
+      ], { rodape: true, vazio: importada ? 'Nenhum recebimento do Oficina Inteligente ligado a esta OS ainda.' : 'Os recebimentos são lançados quando a OS é concluída.' })}</div>` : ''}`;
     ligar(trav);
     const ckEl = el.querySelector('[data-checklist]');
     if (ckEl) ck.render(ckEl, o, trav);
@@ -270,7 +300,7 @@ async function detalheOrdem(ctx, id) {
       const f = fonte.find(x => x.t === desc);
       const reg = { ordem_id: id, tipo: tipoSel.value, descricao: f ? (tipoSel.value === 'peca' ? produtos.find(p => p.id === f.id).descricao : f.t) : desc,
         quantidade: numero(el.querySelector('[data-i=qtd]').value) || 1, valor_unit: numero(el.querySelector('[data-i=valor]').value),
-        funcionario_id: el.querySelector('[data-i=func]').value || null,
+        funcionario_id: el.querySelector('[data-i=func]').value || null, area: el.querySelector('[data-i=area]').value || null,
         servico_id: tipoSel.value === 'servico' && f ? f.id : null, produto_id: tipoSel.value === 'peca' && f ? f.id : null };
       if (tipoSel.value === 'peca' && !reg.produto_id && !(await confirmar('Esta peça não está no cadastro, então não baixa estoque. Lançar mesmo assim?'))) return;
       try { await q(sb.from('ordem_itens').insert(reg)); } catch (e) { erro(e); }
@@ -287,7 +317,7 @@ async function detalheOrdem(ctx, id) {
     const d = el.querySelector('[data-desconto]');
     if (d) d.onchange = async () => { try { await q(sb.from('ordens').update({ desconto: numero(d.value) }).eq('id', id)); } catch (e) { erro(e); } };
   };
-  ctx.vivo(['ordens', 'ordem_itens', 'ordem_pagamentos'], carregar);
+  ctx.vivo(['ordens', 'ordem_itens', 'ordem_pagamentos', 'lancamentos'], carregar);
   await carregar();
 }
 
