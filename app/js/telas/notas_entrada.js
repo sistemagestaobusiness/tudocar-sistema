@@ -2,6 +2,7 @@
 // O Tudocar só CONSULTA as notas recebidas pelo CNPJ da empresa; não emite nota.
 import { sb, estado, q, rpc, esc, h, R$, N, numero, dataBR, dataHoraBR, hojeISO, addDias, toast, erro, lista, aoVivo,
   abrirModal, fecharModal, aoFecharModal, tabelaHTML, confirmar, perguntar } from '../core.js';
+import { CONFIG } from '../config.js';
 
 const UFS = [['11','RO'],['12','AC'],['13','AM'],['14','RR'],['15','PA'],['16','AP'],['17','TO'],['21','MA'],['22','PI'],['23','CE'],
   ['24','RN'],['25','PB'],['26','PE'],['27','AL'],['28','SE'],['29','BA'],['31','MG'],['32','ES'],['33','RJ'],['35','SP'],
@@ -39,7 +40,7 @@ export async function notas_entrada(ctx) {
     </div>
     <div class="kpis" data-kpis></div><div data-lista><div class="vazio">Carregando…</div></div>
     <details class="card" style="margin-top:12px"><summary><b>Últimas consultas à SEFAZ</b></summary><div data-hist></div></details>`;
-  let linhas = [], suspeitas = new Set(), cfg = null;
+  let linhas = [], suspeitas = new Set(), cfg = null, ag = null;
 
   const desenharCfg = () => {
     const c = cfg || {};
@@ -49,6 +50,9 @@ export async function notas_entrada(ctx) {
     const prox = c.proxima_consulta ? new Date(c.proxima_consulta) : null;
     const liberada = !prox || prox <= new Date();
     const emAndamento = c.consultando_desde && (new Date() - new Date(c.consultando_desde)) < 5 * 60000;
+    const a = ag || {};
+    const ultPc = a.ultimo_contato ? new Date(a.ultimo_contato) : null;
+    const pcLigado = ultPc && (new Date() - ultPc) < 2.5 * 60000;
     cont.innerHTML = `<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start">
       <div style="flex:1;min-width:280px">
         <h3 style="margin:0 0 6px">Certificado digital A1</h3>
@@ -64,6 +68,15 @@ export async function notas_entrada(ctx) {
         <div>${emAndamento ? '<span class="tag laranja">consultando agora…</span>' : liberada ? 'Próxima: <b>liberada</b>' : `Próxima liberada às <b>${prox.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</b> <span class="suave">(limite da SEFAZ: 1 por hora sem nota nova)</span>`}</div>
         <div>Automática de hora em hora: ${c.ativo ? '<span class="tag verde">ligada</span>' : '<span class="tag cinza">desligada</span>'}
           <span class="suave">· último NSU ${esc(String(Number(c.ult_nsu || 0)))}</span></div>
+      </div>
+      <div style="flex:1;min-width:280px">
+        <h3 style="margin:0 0 6px">PC da loja <span class="suave" style="font-weight:normal;font-size:.85em">(ponte com a SEFAZ)</span></h3>
+        ${!a.chave_criada_em ? `<p>Programa ainda não instalado. ${ehGestor() ? 'Clique em <b>Instalar no PC da loja</b>.' : 'Peça ao gestor para instalar.'}</p>`
+          : `<div>${pcLigado ? '<span class="tag verde">conectado</span>' : '<span class="tag vermelho">desligado</span>'}
+              <span class="suave">último sinal: ${ultPc ? dataHoraBR(a.ultimo_contato) : 'nunca'}</span></div>
+            ${a.maquina ? `<div class="suave">PC ${esc(a.maquina)} · versão ${esc(a.versao || '')}</div>` : ''}
+            ${a.certificado ? `<div class="suave">Certificado no PC: ${esc(a.certificado)}</div>` : ''}
+            ${!pcLigado ? '<div class="suave">As consultas só saem com o PC da loja ligado.</div>' : ''}`}
       </div></div>
       <div class="barra" style="margin-top:10px;margin-bottom:0">
         ${instalado ? `<button class="btn primario" data-consultar ${!liberada || emAndamento ? 'disabled' : ''}>Buscar notas novas agora</button>
@@ -71,18 +84,20 @@ export async function notas_entrada(ctx) {
         ${ehGestor() ? `<button class="btn" data-instalar>${instalado ? 'Trocar certificado' : 'Instalar certificado'}</button>` : ''}
         ${ehGestor() && instalado ? `<button class="btn" data-auto>${c.ativo ? 'Desligar' : 'Ligar'} consulta automática</button>
           <button class="btn fantasma" data-uf>UF: ${esc(ufNome(c.uf))}</button>` : ''}
+        ${ehGestor() && instalado ? `<button class="btn" data-pc>${a.chave_criada_em ? 'Reinstalar PC da loja' : 'Instalar no PC da loja'}</button>` : ''}
       </div>`;
     const b = s => cont.querySelector(s);
+    const ocupado = (bt, txt) => { const antes = bt.textContent; bt.disabled = true; bt.textContent = txt; return () => { bt.disabled = false; bt.textContent = antes; }; };
     if (b('[data-consultar]')) b('[data-consultar]').onclick = async (ev) => {
-      ev.target.disabled = true;
+      const solta = ocupado(ev.target, 'Buscando… (até 1 min)');
       try {
         const r = await funcao('consultar');
         if (!r.ok) toast(r.motivo || `${r.cstat} ${r.motivo}`, r.cstat === '137' ? '' : 'erro');
         else toast(r.documentos ? `${r.documentos} documento(s) recebido(s).` : 'Nenhuma nota nova na SEFAZ.', 'ok');
-      } catch (e) { erro(e); } finally { ev.target.disabled = false; }
+      } catch (e) { erro(e); } finally { solta(); }
     };
     if (b('[data-testar]')) b('[data-testar]').onclick = async (ev) => {
-      ev.target.disabled = true;
+      const solta = ocupado(ev.target, 'Testando… (até 1 min)');
       try {
         const r = await funcao('status');
         if (!r.ok) throw new Error(r.motivo);
@@ -92,8 +107,9 @@ export async function notas_entrada(ctx) {
           ${cx.ok ? aviso(`Conexão com a SEFAZ (Ambiente Nacional) funcionando <span class="suave">(${esc(cx.via)})</span>. Nenhuma nota foi consultada neste teste.`, '#dcfce7', '#16a34a')
                   : aviso('Não foi possível conectar à SEFAZ com o certificado: ' + esc(cx.erro || ('HTTP ' + cx.status)), '#fee2e2', '#dc2626')}`,
           botoes: [{ texto: 'Fechar' }] });
-      } catch (e) { erro(e); } finally { ev.target.disabled = false; }
+      } catch (e) { erro(e); } finally { solta(); }
     };
+    if (b('[data-pc]')) b('[data-pc]').onclick = () => instalarPc(c, !!a.chave_criada_em);
     if (b('[data-instalar]')) b('[data-instalar]').onclick = () => instalarCertificado(cfg);
     if (b('[data-auto]')) b('[data-auto]').onclick = async () => {
       if (!c.ativo && !(await confirmar('Ligar a busca automática de notas de hora em hora? Ela respeita o limite da SEFAZ e guarda o último NSU.'))) return;
@@ -130,13 +146,14 @@ export async function notas_entrada(ctx) {
       if (st === 'pend') qb = qb.in('status', ['nova', 'conferida']);
       else if (st === 'lancada') qb = qb.in('status', ['lancada', 'ja_lancada']);
       else if (st) qb = qb.eq('status', st);
-      const [ls, c, sus, hist] = await Promise.all([
+      const [ls, c, sus, hist, agente] = await Promise.all([
         q(qb.order('emissao', { ascending: false }).limit(2000)),
         q(sb.from('nfe_config').select('*').eq('id', 1).maybeSingle()),
         rpc('fn_nfe_suspeitas').catch(() => []),
-        q(sb.from('nfe_consultas').select('*').order('em', { ascending: false }).limit(15))
+        q(sb.from('nfe_consultas').select('*').order('em', { ascending: false }).limit(15)),
+        q(sb.from('nfe_agente').select('chave_criada_em, ultimo_contato, maquina, versao, certificado').eq('id', 1).maybeSingle()).catch(() => null)
       ]);
-      linhas = ls; cfg = c; suspeitas = new Set((sus || []).map(x => typeof x === 'string' ? x : x.fn_nfe_suspeitas));
+      linhas = ls; cfg = c; ag = agente; suspeitas = new Set((sus || []).map(x => typeof x === 'string' ? x : x.fn_nfe_suspeitas));
       desenharCfg(); desenhar();
       el.querySelector('[data-hist]').innerHTML = tabelaHTML(hist, [
         { t: 'Quando', v: x => dataHoraBR(x.em) }, { t: 'Tipo', v: x => esc(x.origem) }, { t: 'Retorno', v: x => esc([x.cstat, x.motivo].filter(Boolean).join(' ')) },
@@ -145,7 +162,7 @@ export async function notas_entrada(ctx) {
   };
   el.querySelectorAll('select, input[type=date]').forEach(i => i.onchange = carregar);
   el.querySelector('[data-busca]').oninput = desenhar;
-  ctx.vivo(['nfe_recebidas', 'nfe_config', 'nfe_consultas', 'nfe_eventos', 'lancamentos'], carregar);
+  ctx.vivo(['nfe_recebidas', 'nfe_config', 'nfe_consultas', 'nfe_eventos', 'nfe_agente', 'lancamentos'], carregar);
   const relogio = setInterval(() => { if (cfg) desenharCfg(); }, 30000);   // libera o botão quando passar a hora
   ctx.aoSair(() => clearInterval(relogio));
   await carregar();
@@ -404,4 +421,35 @@ async function corpoNota(n, mudouPorOutro) {
 function confirmarEstoque(sel) {
   const novos = sel.filter(e => !e.produto_id).length;
   return confirmar(`Dar entrada de ${sel.length} item(ns) no estoque?${novos ? ` ${novos} produto(s) novo(s) serão cadastrados.` : ''}`, 'Entrada no estoque');
+}
+
+// Gera a chave do PC da loja (mostrada uma vez) e mostra como instalar o programa-ponte.
+async function instalarPc(c, reinstalar) {
+  if (!(await confirmar(reinstalar ? 'Gerar um novo código? O programa já instalado no PC da loja para de funcionar até ser instalado de novo com o código novo.'
+    : 'Gerar o código de instalação do programa do PC da loja?'))) return;
+  let chave;
+  try { chave = await rpc('fn_nfe_agente_gerar_chave'); } catch (e) { return erro(e); }
+  const codigo = btoa(JSON.stringify({ u: CONFIG.url, k: CONFIG.key, c: chave, cnpj: c.cnpj }));
+  const comando = 'powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://tudocar.pages.dev/agente/instalar.ps1 | iex"';
+  abrirModal({ titulo: 'Instalar no PC da loja', largo: true, corpo: `
+    <p>Faça no <b>PC da loja</b> (o que fica ligado durante o expediente), entrando no Windows com o usuário de sempre:</p>
+    <ol>
+      <li>Aperte <b>Windows + R</b>, digite <b>powershell</b> e aperte Enter.</li>
+      <li>Copie e cole este comando na janela azul e aperte Enter:
+        <div style="display:flex;gap:6px;margin:6px 0"><input readonly value="${esc(comando)}" style="flex:1;font-family:monospace;font-size:12px" data-cmd>
+        <button class="btn" data-copiar-cmd>Copiar</button></div></li>
+      <li>Quando ele pedir, cole o <b>código de instalação</b> abaixo e aperte Enter:
+        <div style="display:flex;gap:6px;margin:6px 0"><input readonly value="${esc(codigo)}" style="flex:1;font-family:monospace;font-size:12px" data-cod>
+        <button class="btn" data-copiar-cod>Copiar</button></div></li>
+      <li>Se o certificado da empresa ainda não estiver no Windows desse PC, ele pede o arquivo <b>.pfx</b> e a senha (digitada lá, no PC).</li>
+    </ol>
+    ${aviso('O código vale como uma senha do PC: aparece só agora e não deve ser enviado por WhatsApp ou e-mail. Se perder, gere outro.')}
+    <p class="suave">O programa só leva os pedidos de consulta do Tudocar até a SEFAZ com o certificado da empresa. Não emite nota e não mexe no Oficina Inteligente.
+    Quando estiver ligado, aparece "PC da loja: conectado" nesta tela.</p>`,
+    botoes: [{ texto: 'Fechar' }],
+    aoAbrir: (m) => {
+      const copiar = async (sel) => { try { await navigator.clipboard.writeText(m.querySelector(sel).value); toast('Copiado.', 'ok'); } catch (e) { m.querySelector(sel).select(); } };
+      m.querySelector('[data-copiar-cmd]').onclick = () => copiar('[data-cmd]');
+      m.querySelector('[data-copiar-cod]').onclick = () => copiar('[data-cod]');
+    } });
 }

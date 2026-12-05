@@ -12,7 +12,7 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { abrirPfx, ErroAmigavel, eventoCienciaAssinado, type Certificado } from './cert.ts';
 import { gunzipBase64, lerDocumento, lerRetornoDist, lerRetornoEvento } from './xml.ts';
-import { ACTION_DIST, ACTION_EVENTO, envelopeDist, envelopeEvento, postSoap, testarConexao, URL_DIST, URL_EVENTO } from './sefaz.ts';
+import { ACTION_DIST, ACTION_EVENTO, envelopeDist, envelopeEvento, exigirPcLigado, postSoap, testarConexao, URL_DIST, URL_EVENTO, usarBanco } from './sefaz.ts';
 
 const URL = Deno.env.get('SUPABASE_URL')!;
 const segredos = (() => { try { return JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}'); } catch { return {}; } })();
@@ -21,10 +21,11 @@ const CHAVE_SERVICO = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || segredos.defa
 const CHAVE_PUBLICA = Deno.env.get('SUPABASE_ANON_KEY') || publicas.default || Deno.env.get('SUPABASE_PUBLISHABLE_KEY');
 const ORIGENS = ['https://tudocar.pages.dev', 'http://localhost:5500', 'http://127.0.0.1:5500', 'http://localhost:5502', 'http://127.0.0.1:5502'];
 const MAX_CORPO = 300_000;   // tamanho máximo do pedido (o A1 em base64 tem menos de 200 KB)
-const MAX_PAGINAS = 30;      // cada página traz até 50 documentos
+const MAX_PAGINAS = 2;       // cada página traz até 50 documentos; o resto vem na próxima rodada (sem espera)
 const ESPERA_MIN = 61;       // minutos de espera quando não há documento novo (regra da SEFAZ: 1 hora)
 
 const admin = createClient(URL, CHAVE_SERVICO, { auth: { persistSession: false } });
+usarBanco(admin);
 
 function cors(req: Request) {
   const o = req.headers.get('origin') || '';
@@ -87,6 +88,7 @@ async function gravarDocumentos(docs: { nsu: string; schema: string; b64: string
 
 // ===================== ações =====================
 async function consultar(origem: string, usuario: string) {
+  await exigirPcLigado();   // PC desligado: não reserva a vez nem gasta a hora da SEFAZ
   const res = await rpc<any>(admin, 'fn_nfe_srv_reservar', { p_origem: origem });
   if (!res.ok) return { ok: false, motivo: res.motivo, proxima: res.proxima };
   const cfg = res.config;
@@ -124,6 +126,7 @@ async function manifestar(chave: string, usuario: string) {
   const { data: n } = await admin.from('nfe_recebidas').select('chave, manifestacao, situacao').eq('chave', chave).maybeSingle();
   if (!n) throw new ErroAmigavel('Nota não encontrada.');
   if (n.manifestacao === 'ciencia') return { ok: true, motivo: 'Ciência já registrada.' };
+  await exigirPcLigado();
   const { cert, config } = await certificadoInstalado();
   const ev = eventoCienciaAssinado(cert, { chave, cnpj: config.cnpj, tpAmb: config.ambiente });
   let ultimoErro = '';
@@ -148,6 +151,8 @@ async function manifestar(chave: string, usuario: string) {
 }
 
 async function baixarXml(chave: string, usuario: string) {
+  if (!/^\d{44}$/.test(chave)) throw new ErroAmigavel('Chave inválida.');
+  await exigirPcLigado();
   const res = await rpc<any>(admin, 'fn_nfe_srv_reservar_chave', { p_chave: chave });
   if (!res.ok) return { ok: false, motivo: res.motivo };
   const cfg = res.config;
@@ -183,15 +188,15 @@ async function status() {
   try {
     const { cert, config } = await certificadoInstalado();
     let conexao: any;
-    try { conexao = await testarConexao(config.ambiente, cert); } catch (e) { console.error('conexao:', (e as Error).message); conexao = { ok: false, erro: 'Falha de conexão com a SEFAZ.' }; }
+    try { await exigirPcLigado(); conexao = await testarConexao(config.ambiente, cert); }
+    catch (e) { console.error('conexao:', (e as Error).message); conexao = { ok: false, erro: e instanceof ErroAmigavel ? (e as Error).message : 'Falha de conexão com a SEFAZ.' }; }
     return { ok: true, certificado: { titular: cert.titular, cnpj: cert.cnpj, validade: cert.validade }, cnpj_config: config.cnpj, uf: config.uf, conexao };
   } catch (e) {
     return { ok: false, motivo: e instanceof ErroAmigavel ? (e as Error).message : 'Erro interno. Tente de novo.' };
   }
 }
 
-// Erro assíncrono solto (ex.: conexão TLS fechada pelo servidor) não pode derrubar a função inteira (HTTP 503):
-// registra no log e deixa o pedido seguir para o próximo jeito de conectar.
+// Erro assíncrono solto não pode derrubar a função inteira (HTTP 503): registra no log.
 globalThis.addEventListener('unhandledrejection', (ev: any) => { ev.preventDefault?.(); console.error('erro assíncrono solto:', ev.reason?.message ?? String(ev.reason)); });
 globalThis.addEventListener('error', (ev: any) => { ev.preventDefault?.(); console.error('erro solto:', ev.message ?? ev.error?.message); });
 

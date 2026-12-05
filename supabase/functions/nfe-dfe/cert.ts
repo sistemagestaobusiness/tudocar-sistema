@@ -55,7 +55,7 @@ export function abrirPfx(pfxBase64: string, senha: string): Certificado {
   }
   if (!p12) {
     console.error('abrirPfx (senha/formato):', ultimo.slice(0, 200));   // nunca registra a senha
-    if (/MAC could not be verified|Invalid password/i.test(ultimo)) {
+    if (/MAC could not be verified|Invalid password|Unable to decrypt PKCS#8 ShroudedKeyBag/i.test(ultimo)) {
       throw new ErroAmigavel('Senha do certificado incorreta. Digite a senha de novo com atenção (o navegador às vezes preenche o campo sozinho com outra senha salva).');
     }
     throw new ErroAmigavel('A senha pode estar certa, mas não consegui ler este formato de certificado. Avise o suporte.');
