@@ -1,5 +1,8 @@
 // Leitura dos documentos da Distribuição DF-e (resNFe, procNFe, resEvento, procEventoNFe).
 import { XMLParser } from 'fast-xml-parser';
+import { ErroAmigavel } from './cert.ts';
+
+const LIMITE_XML = 20 * 1024 * 1024;   // um XML de NF-e passa bem disso; acima disso é suspeito (ex.: arquivo de bomba)
 
 const LISTAS = new Set(['docZip', 'det', 'dup', 'detPag', 'retEvento']);
 export const parser = new XMLParser({
@@ -18,7 +21,20 @@ const txt = (v: unknown) => (v === undefined || v === null ? null : String(typeo
 export async function gunzipBase64(b64: string): Promise<string> {
   const bin = Uint8Array.from(atob(b64.replace(/\s/g, '')), (c) => c.charCodeAt(0));
   const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return await new Response(stream).text();
+  const leitor = stream.getReader();
+  const partes: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await leitor.read();
+    if (done) break;
+    total += value.length;
+    if (total > LIMITE_XML) { await leitor.cancel(); throw new ErroAmigavel('XML grande demais.'); }
+    partes.push(value);
+  }
+  const todo = new Uint8Array(total);
+  let o = 0;
+  for (const p of partes) { todo.set(p, o); o += p.length; }
+  return new TextDecoder().decode(todo);
 }
 
 // Da chave de acesso: série (3) e número (9)
@@ -97,7 +113,7 @@ export type RetornoDist = { cStat: string; xMotivo: string; ultNSU: string; maxN
 export function lerRetornoDist(soap: string): RetornoDist {
   const o = parser.parse(soap);
   const ret = o?.Envelope?.Body?.nfeDistDFeInteresseResponse?.nfeDistDFeInteresseResult?.retDistDFeInt;
-  if (!ret) throw new Error('Resposta inesperada da SEFAZ: ' + soap.slice(0, 300));
+  if (!ret) { console.error('resposta SEFAZ:', soap.slice(0, 300)); throw new ErroAmigavel('Resposta inesperada da SEFAZ. Tente mais tarde.'); }
   const docs = (ret.loteDistDFeInt?.docZip || []).map((d: any) => ({ nsu: d['@NSU'], schema: d['@schema'], b64: d['#text'] }));
   return { cStat: txt(ret.cStat)!, xMotivo: txt(ret.xMotivo)!, ultNSU: txt(ret.ultNSU) ?? '', maxNSU: txt(ret.maxNSU) ?? '', docs };
 }
@@ -105,7 +121,7 @@ export function lerRetornoDist(soap: string): RetornoDist {
 export function lerRetornoEvento(soap: string) {
   const o = parser.parse(soap);
   const ret = o?.Envelope?.Body?.nfeRecepcaoEventoNFResult?.retEnvEvento ?? o?.Envelope?.Body?.nfeResultMsg?.retEnvEvento;
-  if (!ret) throw new Error('Resposta inesperada da SEFAZ: ' + soap.slice(0, 300));
+  if (!ret) { console.error('resposta SEFAZ:', soap.slice(0, 300)); throw new ErroAmigavel('Resposta inesperada da SEFAZ. Tente mais tarde.'); }
   const ev = ret.retEvento?.[0]?.infEvento || {};
   return { cStatLote: txt(ret.cStat)!, xMotivoLote: txt(ret.xMotivo)!, cStat: txt(ev.cStat), xMotivo: txt(ev.xMotivo), protocolo: txt(ev.nProt) };
 }

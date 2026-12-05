@@ -10,7 +10,7 @@
 //   baixar_xml           → {chave} pede o XML completo de uma nota já com ciência
 // Chamada pelo agendamento (pg_cron) com o cabeçalho x-cron-token (gerado no Vault; ninguém digita).
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { abrirPfx, eventoCienciaAssinado, type Certificado } from './cert.ts';
+import { abrirPfx, ErroAmigavel, eventoCienciaAssinado, type Certificado } from './cert.ts';
 import { gunzipBase64, lerDocumento, lerRetornoDist, lerRetornoEvento } from './xml.ts';
 import { ACTION_DIST, ACTION_EVENTO, envelopeDist, envelopeEvento, postSoap, testarConexao, URL_DIST, URL_EVENTO } from './sefaz.ts';
 
@@ -20,6 +20,7 @@ const publicas = (() => { try { return JSON.parse(Deno.env.get('SUPABASE_PUBLISH
 const CHAVE_SERVICO = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || segredos.default;
 const CHAVE_PUBLICA = Deno.env.get('SUPABASE_ANON_KEY') || publicas.default || Deno.env.get('SUPABASE_PUBLISHABLE_KEY');
 const ORIGENS = ['https://tudocar.pages.dev', 'http://localhost:5500', 'http://127.0.0.1:5500', 'http://localhost:5502', 'http://127.0.0.1:5502'];
+const MAX_CORPO = 300_000;   // tamanho máximo do pedido (o A1 em base64 tem menos de 200 KB)
 const MAX_PAGINAS = 30;      // cada página traz até 50 documentos
 const ESPERA_MIN = 61;       // minutos de espera quando não há documento novo (regra da SEFAZ: 1 hora)
 
@@ -27,7 +28,7 @@ const admin = createClient(URL, CHAVE_SERVICO, { auth: { persistSession: false }
 
 function cors(req: Request) {
   const o = req.headers.get('origin') || '';
-  const permitido = ORIGENS.includes(o) || /^https:\/\/[a-z0-9-]+\.tudocar\.pages\.dev$/.test(o);
+  const permitido = ORIGENS.includes(o);   // só as origens listadas (sem curinga de subdomínio)
   return {
     'Access-Control-Allow-Origin': permitido ? o : ORIGENS[0],
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -40,7 +41,7 @@ const json = (req: Request, corpo: unknown, status = 200) =>
 
 async function rpc<T = any>(cli: SupabaseClient, fn: string, args: Record<string, unknown> = {}): Promise<T> {
   const { data, error } = await cli.rpc(fn, args);
-  if (error) throw new Error(error.message);
+  if (error) { console.error('rpc', fn, error.message); throw new ErroAmigavel('Falha ao gravar no sistema. Tente de novo.'); }
   return data as T;
 }
 
@@ -66,9 +67,9 @@ async function certificadoInstalado(): Promise<{ cert: Certificado; config: any 
   // alternativa: certificado como secret da Edge Function (NFE_PFX_BASE64 / NFE_PFX_SENHA)
   const pfx = r?.pfx || Deno.env.get('NFE_PFX_BASE64');
   const senha = r?.pfx ? r?.senha : Deno.env.get('NFE_PFX_SENHA');
-  if (!pfx || senha == null) throw new Error('Certificado ainda não instalado.');
+  if (!pfx || senha == null) throw new ErroAmigavel('Certificado ainda não instalado.');
   const cert = abrirPfx(pfx, senha);
-  if (new Date(cert.validade) < new Date()) throw new Error(`Certificado vencido em ${cert.validade.slice(0, 10)}. Instale o novo.`);
+  if (new Date(cert.validade) < new Date()) throw new ErroAmigavel(`Certificado vencido em ${cert.validade.slice(0, 10)}. Instale o novo.`);
   return { cert, config: r.config };
 }
 
@@ -94,7 +95,7 @@ async function consultar(origem: string, usuario: string) {
     const { cert } = await certificadoInstalado();
     for (let pag = 0; pag < MAX_PAGINAS; pag++) {
       const r = await postSoap(URL_DIST[cfg.ambiente as 1 | 2], envelopeDist({ tpAmb: cfg.ambiente, uf: cfg.uf, cnpj: cfg.cnpj, ultNSU: ult }), ACTION_DIST, cert);
-      if (r.status !== 200) { cstat = 'HTTP ' + r.status; motivo = r.corpo.slice(0, 300); break; }
+      if (r.status !== 200) { console.error('SEFAZ HTTP', r.status, r.corpo.slice(0, 300)); cstat = 'HTTP ' + r.status; motivo = 'SEFAZ respondeu HTTP ' + r.status; break; }
       const ret = lerRetornoDist(r.corpo);
       cstat = ret.cStat; motivo = ret.xMotivo;
       if (ret.ultNSU) ult = ret.ultNSU;
@@ -109,7 +110,8 @@ async function consultar(origem: string, usuario: string) {
       espera = ESPERA_MIN; break;
     }
   } catch (e) {
-    cstat = cstat ?? 'ERRO'; motivo = (e as Error).message.slice(0, 500);
+    console.error('consultar:', (e as Error).message);
+    cstat = cstat ?? 'ERRO'; motivo = e instanceof ErroAmigavel ? (e as Error).message.slice(0, 500) : 'Erro ao consultar a SEFAZ. Tente de novo.';
     espera = cstat === 'ERRO' ? 15 : ESPERA_MIN;
   } finally {
     await rpc(admin, 'fn_nfe_srv_finalizar', { p_origem: origem, p_cstat: cstat, p_motivo: motivo, p_ult: ult, p_max: max, p_docs: docs, p_espera_min: espera, p_usuario: usuario });
@@ -118,9 +120,9 @@ async function consultar(origem: string, usuario: string) {
 }
 
 async function manifestar(chave: string, usuario: string) {
-  if (!/^\d{44}$/.test(chave)) throw new Error('Chave inválida.');
+  if (!/^\d{44}$/.test(chave)) throw new ErroAmigavel('Chave inválida.');
   const { data: n } = await admin.from('nfe_recebidas').select('chave, manifestacao, situacao').eq('chave', chave).maybeSingle();
-  if (!n) throw new Error('Nota não encontrada.');
+  if (!n) throw new ErroAmigavel('Nota não encontrada.');
   if (n.manifestacao === 'ciencia') return { ok: true, motivo: 'Ciência já registrada.' };
   const { cert, config } = await certificadoInstalado();
   const ev = eventoCienciaAssinado(cert, { chave, cnpj: config.cnpj, tpAmb: config.ambiente });
@@ -139,8 +141,10 @@ async function manifestar(chave: string, usuario: string) {
     await rpc(admin, 'fn_nfe_srv_manifestada', { p_chave: chave, p_ok: ok, p_msg: msg, p_usuario: usuario });
     return { ok, motivo: msg };
   }
-  await rpc(admin, 'fn_nfe_srv_manifestada', { p_chave: chave, p_ok: false, p_msg: ultimoErro.slice(0, 400), p_usuario: usuario });
-  return { ok: false, motivo: ultimoErro };
+  const msgSegura = 'Não foi possível registrar a ciência agora. Tente de novo mais tarde.';
+  console.error('manifestar:', ultimoErro.slice(0, 300));
+  await rpc(admin, 'fn_nfe_srv_manifestada', { p_chave: chave, p_ok: false, p_msg: msgSegura, p_usuario: usuario });
+  return { ok: false, motivo: msgSegura };
 }
 
 async function baixarXml(chave: string, usuario: string) {
@@ -149,7 +153,7 @@ async function baixarXml(chave: string, usuario: string) {
   const cfg = res.config;
   const { cert } = await certificadoInstalado();
   const r = await postSoap(URL_DIST[cfg.ambiente as 1 | 2], envelopeDist({ tpAmb: cfg.ambiente, uf: cfg.uf, cnpj: cfg.cnpj, chave }), ACTION_DIST, cert);
-  if (r.status !== 200) throw new Error('SEFAZ respondeu HTTP ' + r.status);
+  if (r.status !== 200) throw new ErroAmigavel('SEFAZ respondeu HTTP ' + r.status);
   const ret = lerRetornoDist(r.corpo);
   let docs = 0;
   if (ret.cStat === '138') docs = await gravarDocumentos(ret.docs);
@@ -163,12 +167,13 @@ async function baixarXml(chave: string, usuario: string) {
 
 async function instalarCertificado(corpo: any, usuario: string) {
   const pfx = String(corpo.pfx || ''), senha = String(corpo.senha ?? ''), uf = String(corpo.uf || '');
-  if (!pfx) throw new Error('Escolha o arquivo .pfx do certificado.');
-  if (!/^\d{2}$/.test(uf)) throw new Error('Escolha a UF da empresa.');
-  if (pfx.length > 200_000) throw new Error('Arquivo grande demais para ser um certificado A1.');
+  if (!pfx) throw new ErroAmigavel('Escolha o arquivo .pfx do certificado.');
+  if (!/^\d{2}$/.test(uf)) throw new ErroAmigavel('Escolha a UF da empresa.');
+  if (pfx.length > 200_000) throw new ErroAmigavel('Arquivo grande demais para ser um certificado A1.');
+  if (senha.length > 200) throw new ErroAmigavel('Senha grande demais.');
   const cert = abrirPfx(pfx, senha);
-  if (new Date(cert.validade) < new Date()) throw new Error(`Este certificado venceu em ${cert.validade.slice(0, 10)}.`);
-  if (!cert.cnpj) throw new Error('Não encontrei o CNPJ dentro do certificado. Confira se é o e-CNPJ (A1) da empresa.');
+  if (new Date(cert.validade) < new Date()) throw new ErroAmigavel(`Este certificado venceu em ${cert.validade.slice(0, 10)}.`);
+  if (!cert.cnpj) throw new ErroAmigavel('Não encontrei o CNPJ dentro do certificado. Confira se é o e-CNPJ (A1) da empresa.');
   await rpc(admin, 'fn_nfe_srv_certificado_gravar', { p_pfx: pfx.replace(/\s/g, ''), p_senha: senha, p_titular: cert.titular, p_cnpj: cert.cnpj,
     p_validade: cert.validade, p_uf: uf, p_usuario: usuario });
   return { ok: true, titular: cert.titular, cnpj: cert.cnpj, validade: cert.validade };
@@ -178,10 +183,10 @@ async function status() {
   try {
     const { cert, config } = await certificadoInstalado();
     let conexao: any;
-    try { conexao = await testarConexao(config.ambiente, cert); } catch (e) { conexao = { ok: false, erro: (e as Error).message }; }
+    try { conexao = await testarConexao(config.ambiente, cert); } catch (e) { console.error('conexao:', (e as Error).message); conexao = { ok: false, erro: 'Falha de conexão com a SEFAZ.' }; }
     return { ok: true, certificado: { titular: cert.titular, cnpj: cert.cnpj, validade: cert.validade }, cnpj_config: config.cnpj, uf: config.uf, conexao };
   } catch (e) {
-    return { ok: false, motivo: (e as Error).message };
+    return { ok: false, motivo: e instanceof ErroAmigavel ? (e as Error).message : 'Erro interno. Tente de novo.' };
   }
 }
 
@@ -189,7 +194,10 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors(req) });
   if (req.method !== 'POST') return json(req, { ok: false, motivo: 'Use POST.' }, 405);
   try {
-    const corpo = await req.json().catch(() => ({}));
+    const texto = await req.text();
+    if (texto.length > MAX_CORPO) return json(req, { ok: false, motivo: 'Pedido grande demais.' }, 413);
+    let corpo: any = {};
+    try { corpo = JSON.parse(texto || '{}'); } catch { corpo = {}; }
     const acao = String(corpo.acao || '');
     if (!['status', 'instalar_certificado', 'consultar', 'manifestar', 'baixar_xml'].includes(acao)) return json(req, { ok: false, motivo: 'Ação inválida.' }, 400);
     const quem = await identificar(req, acao);
@@ -200,8 +208,9 @@ Deno.serve(async (req) => {
     if (acao === 'baixar_xml') return json(req, await baixarXml(String(corpo.chave || ''), quem.usuario));
   } catch (e) {
     if (e instanceof Response) return json(req, { ok: false, motivo: await e.text() }, e.status);
-    console.error('nfe-dfe:', (e as Error).message);
-    return json(req, { ok: false, motivo: (e as Error).message }, 400);
+    if (e instanceof ErroAmigavel) return json(req, { ok: false, motivo: e.message }, 400);
+    console.error('nfe-dfe:', (e as Error)?.message);
+    return json(req, { ok: false, motivo: 'Erro interno. Tente de novo.' }, 500);
   }
   return json(req, { ok: false }, 400);
 });

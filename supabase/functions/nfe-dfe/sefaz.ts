@@ -1,6 +1,6 @@
 // Comunicação com os serviços do Ambiente Nacional (SOAP 1.2 com certificado do cliente / mTLS).
 // Só CONSULTA (Distribuição DF-e) e o evento de Ciência da Operação. Nada de emissão.
-import type { Certificado } from './cert.ts';
+import { type Certificado, ErroAmigavel } from './cert.ts';
 
 export const URL_DIST = {
   1: 'https://www1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx',
@@ -50,7 +50,7 @@ type Req = { url: string; metodo: 'GET' | 'POST'; corpo?: string; headers: Recor
 // 1) fetch com Deno.createHttpClient (cert do cliente)
 async function viaCreateHttpClient(r: Req, c: Certificado): Promise<Resposta> {
   const D: any = Deno;
-  if (typeof D.createHttpClient !== 'function') throw new Error('createHttpClient indisponível');
+  if (typeof D.createHttpClient !== 'function') throw new ErroAmigavel('createHttpClient indisponível');
   const client = D.createHttpClient({ cert: c.chainPem, key: c.keyPem, certChain: c.chainPem, privateKey: c.keyPem, caCerts: [CA_EXTRA] });
   try {
     const resp = await fetch(r.url, { method: r.metodo, headers: r.headers, body: r.corpo, client, signal: AbortSignal.timeout(60_000) } as any);
@@ -144,7 +144,8 @@ async function enviar(r: Req, c: Certificado): Promise<Resposta> {
       erros.push(`${t.name}: ${(e as Error).message}`);
     }
   }
-  throw new Error('Falha de conexão com a SEFAZ. ' + erros.join(' | '));
+  console.error('SEFAZ transporte:', erros.join(' | '));
+  throw new ErroAmigavel('Falha de conexão com a SEFAZ. Tente de novo.');
 }
 
 // O pedido SOAP sai por UM só caminho, já testado com o ?wsdl (sem reenvio automático: evita consulta em dobro na SEFAZ).

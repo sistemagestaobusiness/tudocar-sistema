@@ -241,7 +241,7 @@ async function corpoNota(n, mudouPorOutro) {
       : `Por enquanto só temos o <b>resumo</b> desta nota (sem itens e sem duplicatas). Para baixar o XML completo é preciso registrar a <b>Ciência da Operação</b> na SEFAZ
          (só informa que a empresa sabe da nota; não confirma nem recusa a compra).
          ${n.manifestacao === 'erro' ? `<div class="suave">Última tentativa: ${esc(n.manifestacao_msg || '')}</div>` : ''}
-         <div style="margin-top:6px"><button class="btn" data-ciencia>Dar ciência e liberar o XML</button></div>`);
+         ${ehGestor() ? '<div style="margin-top:6px"><button class="btn" data-ciencia>Dar ciência e liberar o XML</button></div>' : '<div class="suave" style="margin-top:6px">Peça ao gestor para dar a ciência.</div>'}`);
     const bc = xmlBox.querySelector('[data-ciencia]');
     if (bc) bc.onclick = async ev => {
       if (!(await confirmar('Registrar a Ciência da Operação desta nota na SEFAZ? Isso libera o download do XML completo.'))) return;
@@ -258,9 +258,10 @@ async function corpoNota(n, mudouPorOutro) {
     xmlBox.innerHTML = `<p><button class="btn fantasma" data-arqxml>Baixar arquivo XML</button></p>`;
     xmlBox.querySelector('[data-arqxml]').onclick = async () => {
       try {
-        const x = await q(sb.from('nfe_xml').select('xml').eq('chave', n.chave).single());
+        // pela função (confere a tela e grava quem baixou na auditoria)
+        const xml = await rpc('fn_nfe_baixar_xml', { p_chave: n.chave });
         const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([x.xml], { type: 'application/xml' }));
+        a.href = URL.createObjectURL(new Blob([xml], { type: 'application/xml' }));
         a.download = `NFe${n.chave}.xml`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       } catch (e) { erro(e); }
     };

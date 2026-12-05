@@ -2,6 +2,9 @@
 // Nada aqui grava ou registra a senha nem a chave privada.
 import forge from 'node-forge';
 
+// Erro cuja mensagem pode ir para a tela. Qualquer outro erro vira mensagem genérica (sem detalhe interno).
+export class ErroAmigavel extends Error {}
+
 export type Certificado = {
   keyPem: string;      // chave privada PKCS#8 (só em memória)
   certPem: string;     // certificado da empresa
@@ -40,7 +43,7 @@ export function abrirPfx(pfxBase64: string, senha: string): Certificado {
     const der = forge.util.decode64(pfxBase64.replace(/\s/g, ''));
     p12 = forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(der), false, senha);
   } catch (_e) {
-    throw new Error('Não foi possível abrir o certificado: confira se o arquivo é o .pfx (A1) e se a senha está correta.');
+    throw new ErroAmigavel('Não foi possível abrir o certificado: confira se o arquivo é o .pfx (A1) e se a senha está correta.');
   }
   const chaves = [
     ...(p12.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag })[forge.pki.oids.pkcs8ShroudedKeyBag] || []),
@@ -48,9 +51,9 @@ export function abrirPfx(pfxBase64: string, senha: string): Certificado {
   ];
   const certs = (p12.getBags({ bagType: forge.pki.oids.certBag })[forge.pki.oids.certBag] || []).map((b) => b.cert!).filter(Boolean);
   const key = chaves.map((b) => b.key as forge.pki.rsa.PrivateKey).find(Boolean);
-  if (!key) throw new Error('O arquivo não tem a chave privada do certificado.');
+  if (!key) throw new ErroAmigavel('O arquivo não tem a chave privada do certificado.');
   const meu = certs.find((c) => (c.publicKey as forge.pki.rsa.PublicKey).n.equals(key.n));
-  if (!meu) throw new Error('O arquivo não tem o certificado da chave privada.');
+  if (!meu) throw new ErroAmigavel('O arquivo não tem o certificado da chave privada.');
   const cadeia = [meu, ...certs.filter((c) => c !== meu)];
   const keyPem = forge.pki.privateKeyInfoToPem(forge.pki.wrapRsaPrivateKey(forge.pki.privateKeyToAsn1(key)));
   const certPem = forge.pki.certificateToPem(meu);
