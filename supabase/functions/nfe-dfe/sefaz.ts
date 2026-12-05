@@ -51,7 +51,8 @@ type Req = { url: string; metodo: 'GET' | 'POST'; corpo?: string; headers: Recor
 async function viaCreateHttpClient(r: Req, c: Certificado): Promise<Resposta> {
   const D: any = Deno;
   if (typeof D.createHttpClient !== 'function') throw new ErroAmigavel('createHttpClient indisponível');
-  const client = D.createHttpClient({ cert: c.chainPem, key: c.keyPem, certChain: c.chainPem, privateKey: c.keyPem, caCerts: [CA_EXTRA] });
+  // A SEFAZ só aceita HTTP/1.1 (com HTTP/2 responde "endpoint requires HTTP/1.1")
+  const client = D.createHttpClient({ cert: c.chainPem, key: c.keyPem, certChain: c.chainPem, privateKey: c.keyPem, caCerts: [CA_EXTRA], http1: true, http2: false });
   try {
     const resp = await fetch(r.url, { method: r.metodo, headers: r.headers, body: r.corpo, client, signal: AbortSignal.timeout(60_000) } as any);
     return { status: resp.status, corpo: await resp.text(), via: 'createHttpClient' };
@@ -137,7 +138,10 @@ async function enviar(r: Req, c: Certificado): Promise<Resposta> {
   for (const t of transporteBom ? [transporteBom] : TRANSPORTES) {
     console.log('SEFAZ tentando', t.name, r.metodo, new URL(r.url).host);
     try {
-      const resp = await t(r, c);
+      // limite de tempo por tentativa: um jeito que trava não pode prender o pedido inteiro
+      let relogio: number | undefined;
+      const limite = new Promise<never>((_, falha) => { relogio = setTimeout(() => falha(new Error('sem resposta em 40 s')), 40_000); });
+      const resp = await Promise.race([t(r, c), limite]).finally(() => clearTimeout(relogio));
       console.log('SEFAZ resposta', t.name, resp.status);
       if (resp.status === 403 && !transporteBom) { erros.push(`${resp.via}: HTTP 403 (certificado não enviado/aceito)`); continue; }
       transporteBom = t;
