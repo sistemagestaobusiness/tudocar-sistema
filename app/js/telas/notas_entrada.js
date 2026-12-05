@@ -19,8 +19,11 @@ async function funcao(acao, extra = {}) {
   const { data, error } = await sb.functions.invoke('nfe-dfe', { body: { acao, ...extra } });
   if (error) {
     let m = error.message;
+    const st = error.context?.status;
     try { const j = await error.context.json(); m = j.motivo || m; } catch (e) { /* */ }
-    if (/Failed to send|FunctionsFetchError|not found/i.test(m)) m = 'O serviço de consulta de notas (Edge Function nfe-dfe) ainda não foi publicado.';
+    if (st === 404) m = 'O serviço de consulta de notas (Edge Function nfe-dfe) não foi encontrado.';
+    else if (st >= 500) m = 'O serviço de consulta de notas falhou (HTTP ' + st + '). Tente de novo em instantes; se repetir, avise o suporte.';
+    else if (/Failed to send|FunctionsFetchError/i.test(m)) m = 'Sem conexão com o serviço de consulta de notas. Confira a internet e tente de novo.';
     throw new Error(m);
   }
   return data;

@@ -190,6 +190,11 @@ async function status() {
   }
 }
 
+// Erro assíncrono solto (ex.: conexão TLS fechada pelo servidor) não pode derrubar a função inteira (HTTP 503):
+// registra no log e deixa o pedido seguir para o próximo jeito de conectar.
+globalThis.addEventListener('unhandledrejection', (ev: any) => { ev.preventDefault?.(); console.error('erro assíncrono solto:', ev.reason?.message ?? String(ev.reason)); });
+globalThis.addEventListener('error', (ev: any) => { ev.preventDefault?.(); console.error('erro solto:', ev.message ?? ev.error?.message); });
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors(req) });
   if (req.method !== 'POST') return json(req, { ok: false, motivo: 'Use POST.' }, 405);

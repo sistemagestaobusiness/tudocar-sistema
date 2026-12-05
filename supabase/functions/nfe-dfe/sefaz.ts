@@ -135,13 +135,16 @@ const TRANSPORTES = [viaCreateHttpClient, viaNodeHttps, viaConnectTls];
 async function enviar(r: Req, c: Certificado): Promise<Resposta> {
   const erros: string[] = [];
   for (const t of transporteBom ? [transporteBom] : TRANSPORTES) {
+    console.log('SEFAZ tentando', t.name, r.metodo, new URL(r.url).host);
     try {
       const resp = await t(r, c);
+      console.log('SEFAZ resposta', t.name, resp.status);
       if (resp.status === 403 && !transporteBom) { erros.push(`${resp.via}: HTTP 403 (certificado não enviado/aceito)`); continue; }
       transporteBom = t;
       return resp;
     } catch (e) {
-      erros.push(`${t.name}: ${(e as Error).message}`);
+      console.error('SEFAZ falhou', t.name, (e as Error)?.message);
+      erros.push(`${t.name}: ${(e as Error)?.message}`);
     }
   }
   console.error('SEFAZ transporte:', erros.join(' | '));

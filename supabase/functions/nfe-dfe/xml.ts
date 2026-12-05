@@ -123,5 +123,5 @@ export function lerRetornoEvento(soap: string) {
   const ret = o?.Envelope?.Body?.nfeRecepcaoEventoNFResult?.retEnvEvento ?? o?.Envelope?.Body?.nfeResultMsg?.retEnvEvento;
   if (!ret) { console.error('resposta SEFAZ:', soap.slice(0, 300)); throw new ErroAmigavel('Resposta inesperada da SEFAZ. Tente mais tarde.'); }
   const ev = ret.retEvento?.[0]?.infEvento || {};
-  return { cStatLote: txt(ret.cStat)!, xMotivoLote: txt(ret.xMotivo)!, cStat: txt(ev.cStat), xMotivo: txt(ev.xMotivo), protocolo: txt(ev.nProt) };
+  return { cStatLote: txt(ret.cStatLote ?? ret.cStat)!, xMotivoLote: txt(ret.xMotivo)!, cStat: txt(ev.cStat), xMotivo: txt(ev.xMotivo), protocolo: txt(ev.nProt) };
 }
