@@ -38,12 +38,27 @@ function cnpjDoCertificado(cert: forge.pki.Certificate): string | null {
 }
 
 export function abrirPfx(pfxBase64: string, senha: string): Certificado {
-  let p12: forge.pkcs12.Pkcs12Pfx;
+  let p12: forge.pkcs12.Pkcs12Pfx | null = null;
+  let asn1: forge.asn1.Asn1;
   try {
     const der = forge.util.decode64(pfxBase64.replace(/\s/g, ''));
-    p12 = forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(der), false, senha);
-  } catch (_e) {
-    throw new ErroAmigavel('Não foi possível abrir o certificado: confira se o arquivo é o .pfx (A1) e se a senha está correta.');
+    asn1 = forge.asn1.fromDer(der, { strict: false, parseAllBytes: false } as any);
+  } catch (e) {
+    console.error('abrirPfx (arquivo):', (e as Error).message);
+    throw new ErroAmigavel('O arquivo escolhido não parece ser um certificado .pfx/.p12 (A1).');
+  }
+  // tenta a senha como digitada e, se diferente, sem espaços nas pontas (cópia/cola costuma trazer espaço)
+  let ultimo = '';
+  for (const s of [...new Set([senha, senha.trim()])]) {
+    try { p12 = forge.pkcs12.pkcs12FromAsn1(asn1, false, s); break; }
+    catch (e) { ultimo = (e as Error).message || String(e); }
+  }
+  if (!p12) {
+    console.error('abrirPfx (senha/formato):', ultimo.slice(0, 200));   // nunca registra a senha
+    if (/MAC could not be verified|Invalid password/i.test(ultimo)) {
+      throw new ErroAmigavel('Senha do certificado incorreta. Digite a senha de novo com atenção (o navegador às vezes preenche o campo sozinho com outra senha salva).');
+    }
+    throw new ErroAmigavel('A senha pode estar certa, mas não consegui ler este formato de certificado. Avise o suporte.');
   }
   const chaves = [
     ...(p12.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag })[forge.pki.oids.pkcs8ShroudedKeyBag] || []),
