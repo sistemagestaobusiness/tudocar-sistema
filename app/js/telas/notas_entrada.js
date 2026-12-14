@@ -353,7 +353,9 @@ async function corpoNota(n, mudouPorOutro) {
     itens.forEach(it => {
       const v = meusVinc.find(x => x.codigo_fornecedor === it.codigo);
       const p = v ? prods.find(x => x.id === v.produto_id) : porCodigo.get(String(it.codigo || '').trim().toUpperCase());
-      escolhas[it.n] = { n: it.n, entrar: true, produto_id: p?.id || '', criar: !p, codigo: it.codigo, descricao: it.descricao, unidade: it.unidade, fator: v?.fator || 1 };
+      const f = v ? { fator: Number(v.fator) || 1, origem: 'vinculo' } : fatorSugerido(it);
+      escolhas[it.n] = { n: it.n, entrar: true, produto_id: p?.id || '', criar: !p, codigo: it.codigo, descricao: it.descricao,
+        unidade: unidadeProduto(it, f.fator), fator: f.fator, origemFator: f.origem, precisaFator: !!f.precisa, fatorConferido: !f.precisa };
     });
     const podeEstoque = n.situacao === 'autorizada' && !n.estoque_lancado && ['nova', 'conferida', 'lancada', 'ja_lancada'].includes(n.status);
     const desenharItens = () => {
@@ -367,13 +369,19 @@ async function corpoNota(n, mudouPorOutro) {
           <td>${esc(it.codigo)}</td><td>${esc(it.descricao)}</td><td>${esc(it.cfop)}</td><td class="num">${N(it.quantidade)}</td><td>${esc(it.unidade)}</td><td class="num">${R$(it.custo_total ?? it.valor)}</td>
           ${estoqueLigado ? `<td><input list="dl-prod" data-prod="${esc(it.n)}" placeholder="Novo: ${esc(it.descricao)}" value="${p ? esc((p.codigo ? p.codigo + ' · ' : '') + p.descricao) : ''}" style="min-width:240px">
             <div class="suave" style="font-size:.85em">${p ? 'ligado ao produto existente' : 'será cadastrado como produto novo'}</div></td>
-            <td class="num"><input data-fat="${esc(it.n)}" value="${N(e.fator)}" style="width:60px;text-align:right" title="Quantas unidades do Tudocar vêm em 1 unidade da nota"></td>` : ''}</tr>`; }).join('')}
+            <td class="num"><input data-fat="${esc(it.n)}" value="${e.precisaFator && !e.fatorConferido ? '' : N(e.fator)}" style="width:60px;text-align:right${e.precisaFator && !e.fatorConferido ? ';border-color:#dc2626' : ''}" title="Quantas unidades do Tudocar vêm em 1 unidade da nota">
+              ${notaFator(it, e)}</td>` : ''}</tr>`; }).join('')}
         </tbody></table></div>
         ${!n.estoque_lancado && podeEstoque && ['lancada', 'ja_lancada'].includes(n.status) && estoqueLigado ? '<button class="btn primario" data-so-est>Dar entrada no estoque</button>' : ''}`;
       const ch = itensBox.querySelector('[data-est]');
       if (ch) ch.onchange = () => { estoqueLigado = ch.checked; desenharItens(); };
       itensBox.querySelectorAll('[data-ent]').forEach(x => x.onchange = () => { escolhas[x.dataset.ent].entrar = x.checked; });
-      itensBox.querySelectorAll('[data-fat]').forEach(x => x.onchange = () => { escolhas[x.dataset.fat].fator = numero(x.value) || 1; });
+      itensBox.querySelectorAll('[data-fat]').forEach(x => x.onchange = () => {
+        const e = escolhas[x.dataset.fat], it = itens.find(i => i.n === x.dataset.fat);
+        Object.assign(e, { fator: numero(x.value) || 1, origemFator: 'manual', fatorConferido: true });
+        if (!e.produto_id) e.unidade = unidadeProduto(it, e.fator);
+        desenharItens();
+      });
       itensBox.querySelectorAll('[data-prod]').forEach(x => x.onchange = () => {
         const p = prods.find(pp => (pp.codigo ? pp.codigo + ' · ' : '') + pp.descricao === x.value);
         Object.assign(escolhas[x.dataset.prod], { produto_id: p?.id || '', criar: !p });
@@ -382,6 +390,7 @@ async function corpoNota(n, mudouPorOutro) {
       const so = itensBox.querySelector('[data-so-est]');
       if (so) so.onclick = async () => {
         const sel = Object.values(escolhas).filter(e => e.entrar);
+        try { exigirFatores(sel, itens); } catch (e) { return erro(e); }
         if (!(await confirmarEstoque(sel))) return;
         try { const k = await rpc('fn_nfe_entrada_estoque', { p_id: n.id, p_itens: sel }); toast(`${k} item(ns) com entrada no estoque.`, 'ok'); } catch (e) { erro(e); }
       };
@@ -409,6 +418,7 @@ async function corpoNota(n, mudouPorOutro) {
       if (parc.some(p => !p.vencimento || !(p.valor > 0))) throw new Error('Confira vencimento e valor de todas as parcelas.');
       const sel = estoqueLigado ? Object.values(escolhas).filter(e => e.entrar) : [];
       if (dups.some(x => x.forte) && !(await confirmar('Esta nota parece já estar no contas a pagar (histórico do Oficina Inteligente). Lançar mesmo assim e gerar parcelas novas?', 'Possível pagamento em dobro'))) return;
+      exigirFatores(sel, itens);
       if (sel.length && !(await confirmarEstoque(sel))) return;
       const total = parc.reduce((s, p) => s + p.valor, 0);
       if (!sel.length && !(await confirmar(`Gerar ${parc.length} parcela(s) no contas a pagar, total ${R$(total)}, para ${n.emitente}?`))) return;
@@ -419,6 +429,42 @@ async function corpoNota(n, mudouPorOutro) {
   if (n.status === 'ignorada') botao('Voltar para conferir', '', async () => { await rpc('fn_nfe_marcar', { p_id: n.id, p_status: 'nova', p_obs: 'Voltou para conferir' }); toast('Ok.', 'ok'); });
   botao('Fechar', 'fantasma', async () => fecharModal());
   return c;
+}
+
+// ===================== fator de conversão (caixa -> unidade) =====================
+// Unidade de caixa/pacote com a quantidade junto: CX24, CX 12, CX/24, CX C/24, PCT10, FD6, KIT4, DZ (12)...
+const UN_EMBALAGEM = /^(CX|CXA|CAIXA|PCT|PC|PT|PACOTE|FD|FARDO|EMB|KIT|JG|BD|BALDE|GL|DP|DS|DISPLAY)$/;
+function fatorSugerido(it) {
+  const un = String(it.unidade || '').toUpperCase().replace(/\s+/g, ' ').trim();
+  const m = un.match(/^([A-Z]+)\s*(?:[\/\-.]|C\/|COM)?\s*(\d{1,4})$/);
+  if (m && UN_EMBALAGEM.test(m[1]) && Number(m[2]) > 1) return { fator: Number(m[2]), origem: `unidade ${un}` };
+  if (un === 'DZ' || un === 'DUZIA') return { fator: 12, origem: 'dúzia' };
+  // unidade tributável diferente da comercial (ex.: 1 CX comercial = 24 UN tributáveis)
+  const qc = Number(it.quantidade), qt = Number(it.quantidade_trib);
+  if (it.unidade_trib && String(it.unidade_trib).toUpperCase() !== un && qc > 0 && qt > qc) {
+    const r = qt / qc;
+    if (Math.abs(r - Math.round(r)) < 0.0001) return { fator: Math.round(r), origem: `${N(qc)} ${un} = ${N(qt)} ${String(it.unidade_trib).toUpperCase()}` };
+  }
+  if (/^(CX|CXA|CAIXA|PCT|PACOTE|FD|FARDO|DISPLAY)$/.test(un)) return { fator: 1, origem: '', precisa: true };   // caixa sem quantidade: perguntar (jogo e kit ficam como 1)
+  return { fator: 1, origem: '' };
+}
+// Produto novo cadastrado pela unidade de venda: se a nota vem em caixa e o fator é > 1, o produto é por unidade.
+const unidadeProduto = (it, fator) => (fator > 1 ? 'UN' : (it.unidade || 'UN'));
+function notaFator(it, e) {
+  const custo = Number(it.custo_total ?? it.valor ?? 0), qtd = Number(it.quantidade || 0) * (e.fator || 1);
+  const unit = qtd > 0 ? `<div class="suave" style="font-size:.85em;white-space:nowrap">${N(qtd)} un · ${R$(custo / qtd)}/un</div>` : '';
+  if (e.precisaFator && !e.fatorConferido) return `<div style="font-size:.85em;color:#dc2626;white-space:nowrap">unidade ${esc(it.unidade)}: informe quantas vêm</div>`;
+  if (e.fator > 1 && e.origemFator && e.origemFator !== 'manual') {
+    return `<div style="font-size:.85em;color:#b45309;white-space:nowrap">${e.origemFator === 'vinculo' ? 'fator das notas anteriores' : 'sugerido: ' + esc(e.origemFator)}</div>` + unit;
+  }
+  return e.fator > 1 ? unit : '';
+}
+function exigirFatores(sel, itens) {
+  const faltam = sel.filter(e => e.precisaFator && !e.fatorConferido);
+  if (faltam.length) {
+    throw new Error('Informe o fator (quantas unidades vêm em cada caixa) dos itens: ' +
+      faltam.map(e => itens.find(i => i.n === e.n)?.descricao || e.n).join('; ') + '. Se for 1 mesmo, digite 1 no campo Fator.');
+  }
 }
 
 function confirmarEstoque(sel) {
