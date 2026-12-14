@@ -87,7 +87,7 @@ async function iniciarSessao() {
     iniciarTempoReal();
     iniciarBatimento();
     if (window._tcPerm) window._tcPerm();
-    window._tcPerm = aoVivo(['usuarios', 'perfil_telas', 'usuario_telas_extra', 'perfis', 'seguranca_config'], async () => {
+    window._tcPerm = aoVivo(['telas', 'usuarios', 'perfil_telas', 'usuario_telas_extra', 'perfis', 'seguranca_config'], async () => {
       try { await carregarPermissoes(); rota(true); } catch (e) { }
     });
     rota();
@@ -100,6 +100,8 @@ async function carregarPermissoes() {
   estado.usuario = await q(sb.from('usuarios').select('*, perfis(nome, pagina_inicial)').eq('id', estado.user.id).single());
   estado.telas = await rpc('fn_minhas_telas');
   estado.listaTelas = await q(sb.from('telas').select('*').order('ordem'));
+  // tela "filha" (ex.: Contas a receber) vale como a tela de origem nas verificações pode('financeiro')
+  estado.telasBase = [...new Set(estado.listaTelas.filter(t => t.base && estado.telas.includes(t.codigo)).map(t => t.base))];
   const cfg = await q(sb.from('seguranca_config').select('chave, valor'));
   estado.cfg = Object.fromEntries(cfg.map(c => [c.chave, c.valor]));
   $('#usuario-nome').textContent = estado.usuario.nome || estado.usuario.email;
@@ -107,12 +109,26 @@ async function carregarPermissoes() {
   montarMenu();
 }
 
+// menu em grupos recolhíveis; o que fica aberto é guardado neste navegador
+const GRUPOS_KEY = 'tc_menu_grupos';
+const gruposAbertos = () => { try { return JSON.parse(localStorage.getItem(GRUPOS_KEY)) || {}; } catch (e) { return {}; } };
 function montarMenu() {
   const menu = $('#menu'); menu.innerHTML = '';
-  let grupo = '';
-  estado.listaTelas.filter(t => estado.telas.includes(t.codigo) && TELAS[t.codigo]).forEach(t => {
-    if (t.grupo !== grupo) { grupo = t.grupo; menu.appendChild(h(`<div class="menu-grupo">${esc(grupo)}</div>`)); }
-    menu.appendChild(h(`<a class="menu-item" href="#/${t.codigo}" data-tela="${t.codigo}">${esc(t.nome)}</a>`));
+  const abertos = gruposAbertos();
+  const visiveis = estado.listaTelas.filter(t => !t.oculta && estado.telas.includes(t.codigo) && TELAS[t.codigo]);
+  const grupos = [];
+  visiveis.forEach(t => { let g = grupos.find(x => x.nome === t.grupo); if (!g) grupos.push(g = { nome: t.grupo, telas: [] }); g.telas.push(t); });
+  grupos.forEach(g => {
+    const sozinho = g.telas.length === 1 && g.nome === 'Início';
+    const bloco = h(`<div class="menu-bloco${abertos[g.nome] === false ? ' fechado' : ''}" data-grupo="${esc(g.nome)}">
+      ${sozinho ? '' : `<button type="button" class="menu-grupo"><span>${esc(g.nome)}</span><i class="seta">▾</i></button>`}
+      <div class="menu-itens">${g.telas.map(t => `<a class="menu-item" href="#/${t.codigo}" data-tela="${t.codigo}">${esc(t.nome)}</a>`).join('')}</div></div>`);
+    const b = bloco.querySelector('.menu-grupo');
+    if (b) b.onclick = () => {
+      const fechado = bloco.classList.toggle('fechado');
+      const a = gruposAbertos(); a[g.nome] = !fechado; localStorage.setItem(GRUPOS_KEY, JSON.stringify(a));
+    };
+    menu.appendChild(bloco);
   });
 }
 
@@ -159,6 +175,7 @@ async function rota(soPermissao = false) {
   }
   if (soPermissao && ctxAtual && ctxAtual.cod === cod) return;
   document.querySelectorAll('.menu-item').forEach(a => a.classList.toggle('ativo', a.dataset.tela === cod));
+  document.querySelector(`.menu-item[data-tela="${cod}"]`)?.closest('.menu-bloco')?.classList.remove('fechado');
   document.querySelector('.lateral').classList.remove('aberta');
   const t = estado.listaTelas.find(x => x.codigo === cod);
   $('#titulo-tela').textContent = t?.nome || 'Centro Automotivo Tudocar';

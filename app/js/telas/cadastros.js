@@ -85,11 +85,14 @@ export function painelVeiculos(cli) {
 
 // ===================== PRODUTOS =====================
 export async function produtos(ctx) {
+  // categoria financeira da compra: separa no financeiro o que cada produto custou, mesmo vindo de um fornecedor só
+  const cats = (await lista('categorias_financeiras', { ordem: 'codigo', filtro: { ativo: true } })).filter(c => c.tipo === 'despesa');
   await crud(ctx, {
-    tabela: 'produtos', titulo: 'produto', ordem: 'descricao', busca: ['descricao', 'codigo', 'categoria'],
+    tabela: 'produtos', titulo: 'produto', ordem: 'descricao', busca: ['descricao', 'codigo', 'categoria'], select: '*, categorias_financeiras(codigo, nome)',
     podeIncluir: pode('produtos', 'estoque'), podeEditar: pode('produtos', 'estoque'), podeApagar: estado.usuario.perfil === 'GESTOR',
     colunas: [
       { t: 'Código', v: l => esc(l.codigo) }, { t: 'Descrição', v: l => `<b>${esc(l.descricao)}</b>` }, { t: 'Categoria', v: l => esc(l.categoria) },
+      { t: 'Categoria financeira', v: l => l.categorias_financeiras ? esc(l.categorias_financeiras.codigo + ' ' + l.categorias_financeiras.nome) : '<span class="tag laranja">sem categoria</span>' },
       { t: 'Custo', v: l => R$(l.custo), num: true }, { t: 'Venda', v: l => R$(l.preco_venda), num: true },
       { t: 'Margem', v: l => l.preco_venda > 0 ? Math.round((1 - l.custo / l.preco_venda) * 100) + '%' : '', num: true },
       { t: 'Estoque', v: l => `<span class="${l.estoque <= l.estoque_minimo ? 'neg' : ''}">${N(l.estoque)} ${esc(l.unidade)}</span>`, num: true },
@@ -98,6 +101,7 @@ export async function produtos(ctx) {
     campos: [
       { nome: 'descricao', rotulo: 'Descrição', req: true, inteiro: true },
       { nome: 'codigo', rotulo: 'Código / referência' }, { nome: 'categoria', rotulo: 'Categoria (ex.: filtros, óleos, estética)' },
+      { nome: 'categoria_financeira_id', rotulo: 'Categoria financeira da compra (obrigatória: separa o custo no contas a pagar, DRE e indicadores)', tipo: 'select', req: true, inteiro: true, opcoes: cats.map(c => ({ v: c.id, t: c.codigo + ' ' + c.nome })) },
       { nome: 'unidade', rotulo: 'Unidade', tipo: 'select', vazio: false, opcoes: ['UN', 'L', 'KG', 'M', 'JG', 'CX', 'PC'].map(v => ({ v, t: v })), padrao: 'UN' },
       { nome: 'custo', rotulo: 'Custo (R$)', tipo: 'money', padrao: 0 }, { nome: 'preco_venda', rotulo: 'Preço de venda (R$)', tipo: 'money', padrao: 0 },
       { nome: 'estoque_minimo', rotulo: 'Estoque mínimo', tipo: 'number', padrao: 0 },
@@ -201,7 +205,7 @@ export async function estoque(ctx) {
   el.innerHTML = `<div class="abas"><button class="aba ativa" data-aba="saldo">Saldo</button><button class="aba" data-aba="mov">Movimentos</button></div>
     <div class="barra"><label style="min-width:260px">Buscar<input type="search" data-busca></label>
       <label class="check"><input type="checkbox" data-baixo> Só abaixo do mínimo</label><span class="espaco"></span>
-      ${pode('estoque') ? '<button class="btn primario" data-entrada>+ Entrada (compra)</button><button class="btn" data-ajuste>Ajuste / inventário</button>' : ''}</div>
+      ${pode('estoque') ? '<button class="btn" data-entrada title="Compras com nota entram por Estoque → Entrada por NF-e">+ Entrada manual</button><a class="btn" href="#/inventario">Inventário</a>' : ''}</div>
     <div data-conteudo></div>`;
   let aba = 'saldo', prods = [], movs = [];
   const desenhar = () => {
@@ -239,46 +243,83 @@ export async function estoque(ctx) {
   const opcoesProd = () => prods.filter(p => p.ativo).map(p => ({ v: p.id, t: `${p.descricao}${p.codigo ? ' (' + p.codigo + ')' : ''} · saldo ${N(p.estoque)}` }));
   const be = el.querySelector('[data-entrada]');
   if (be) be.onclick = async () => {
+    // só movimenta o estoque; a conta a pagar das compras vem da nota fiscal (Entrada por NF-e)
     const forn = await lista('fornecedores');
-    const contas = pode('financeiro') ? await lista('contas_bancarias', { filtro: { ativa: true } }) : [];
     const campos = [
       { nome: 'produto_id', rotulo: 'Produto', tipo: 'select', opcoes: opcoesProd(), req: true, inteiro: true },
       { nome: 'quantidade', rotulo: 'Quantidade', tipo: 'number', req: true }, { nome: 'custo_unit', rotulo: 'Custo unitário (R$)', tipo: 'money', req: true },
       { nome: 'fornecedor_id', rotulo: 'Fornecedor', tipo: 'select', opcoes: forn.map(f => ({ v: f.id, t: f.nome })) },
-      { nome: 'observacao', rotulo: 'Nota fiscal / observação' },
-      ...(pode('financeiro') ? [
-        { nome: 'gerar_conta', rotulo: 'Gerar conta a pagar (3.01 Compra de peças)', tipo: 'check', inteiro: true },
-        { nome: 'vencimento', rotulo: 'Vencimento', tipo: 'date', padrao: hojeISO() },
-        { nome: 'conta_bancaria_id', rotulo: 'Pago agora pela conta (deixe vazio se for pagar depois)', tipo: 'select', opcoes: contas.map(c => ({ v: c.id, t: c.nome })) }] : [])
+      { nome: 'observacao', rotulo: 'Nota fiscal / observação' }
     ];
-    abrirModal({ titulo: 'Entrada de mercadoria', corpo: formulario(campos, { gerar_conta: true, vencimento: hojeISO() }), botoes: [{ texto: 'Cancelar' }, { texto: 'Lançar entrada', classe: 'primario', acao: async c => {
+    const corpo = h(`<div><p class="suave">Só movimenta o estoque, sem gerar conta a pagar. Compras com nota fiscal entram por <b>Entrada por NF-e</b>.</p></div>`);
+    corpo.appendChild(formulario(campos));
+    abrirModal({ titulo: 'Entrada manual de mercadoria', corpo, botoes: [{ texto: 'Cancelar' }, { texto: 'Lançar entrada', classe: 'primario', acao: async c => {
       const d = lerFormulario(c, campos);
       await q(sb.from('estoque_movimentos').insert({ produto_id: d.produto_id, tipo: 'entrada', quantidade: d.quantidade, custo_unit: d.custo_unit, fornecedor_id: d.fornecedor_id, observacao: d.observacao }));
-      if (d.gerar_conta) {
-        const cat = (await lista('categorias_financeiras', { ordem: 'codigo' })).find(x => x.codigo === '3.01');
-        const prod = prods.find(p => p.id === d.produto_id);
-        await q(sb.from('lancamentos').insert({ tipo: 'saida', descricao: `Compra ${prod?.descricao || ''}${d.observacao ? ' - ' + d.observacao : ''}`, categoria_id: cat.id,
-          valor: Math.round(d.quantidade * d.custo_unit * 100) / 100, vencimento: d.vencimento || hojeISO(), fornecedor_id: d.fornecedor_id,
-          conta_bancaria_id: d.conta_bancaria_id, data_pagamento: d.conta_bancaria_id ? hojeISO() : null, documento: d.observacao }));
-      }
-      toast('Entrada lançada.', 'ok');
+      toast('Entrada lançada no estoque.', 'ok');
     } }] });
   };
-  const ba = el.querySelector('[data-ajuste]');
-  if (ba) ba.onclick = () => {
-    const campos = [
-      { nome: 'produto_id', rotulo: 'Produto', tipo: 'select', opcoes: opcoesProd(), req: true, inteiro: true },
-      { nome: 'contado', rotulo: 'Quantidade contada (saldo real)', tipo: 'number', req: true },
-      { nome: 'observacao', rotulo: 'Motivo (inventário, perda, avaria...)', req: true }
-    ];
-    abrirModal({ titulo: 'Ajuste de estoque', corpo: formulario(campos), botoes: [{ texto: 'Cancelar' }, { texto: 'Ajustar', classe: 'primario', acao: async c => {
-      const d = lerFormulario(c, campos);
-      const p = prods.find(x => x.id === d.produto_id);
-      const delta = Math.round((d.contado - Number(p.estoque)) * 1000) / 1000;
-      if (!delta) { toast('O saldo já está igual.'); return; }
-      await q(sb.from('estoque_movimentos').insert({ produto_id: d.produto_id, tipo: 'ajuste', quantidade: delta, observacao: 'Ajuste: ' + d.observacao }));
-      toast(`Ajustado (${delta > 0 ? '+' : ''}${N(delta)}).`, 'ok');
-    } }] });
+  ctx.vivo(['produtos', 'estoque_movimentos'], carregar);
+  await carregar();
+}
+
+// ===================== INVENTÁRIO (contagem) =====================
+// lista os produtos, a pessoa digita o que contou e o sistema lança só as diferenças como ajuste
+export async function inventario(ctx) {
+  const el = ctx.el;
+  el.innerHTML = `<div class="barra"><label style="min-width:260px">Buscar<input type="search" data-busca placeholder="Produto ou código"></label>
+    <label>Grupo<select data-grupo><option value="">Todos</option></select></label>
+    <label class="check"><input type="checkbox" data-so-dif> Só com diferença</label><span class="espaco"></span>
+    <label style="min-width:240px">Motivo<input data-motivo value="Inventário ${dataBR(hojeISO())}"></label>
+    ${pode('estoque') ? '<button class="btn primario" data-aplicar>Aplicar contagem</button>' : ''}</div>
+    <div class="kpis" data-kpis></div><div data-lista></div>`;
+  let prods = [];
+  const contagem = {};   // produto_id -> quantidade contada (fica só nesta tela até aplicar)
+  const dif = p => contagem[p.id] == null ? 0 : Math.round((contagem[p.id] - Number(p.estoque)) * 1000) / 1000;
+  const desenhar = () => {
+    const t = el.querySelector('[data-busca]').value.toLowerCase().trim(), g = el.querySelector('[data-grupo]').value;
+    let f = prods.filter(p => p.ativo && (!t || (p.descricao + ' ' + (p.codigo || '')).toLowerCase().includes(t)) && (!g || p.grupo === g));
+    if (el.querySelector('[data-so-dif]').checked) f = f.filter(p => dif(p) !== 0);
+    const contados = Object.keys(contagem).length, comDif = prods.filter(p => dif(p) !== 0);
+    const valorDif = comDif.reduce((s, p) => s + dif(p) * Number(p.custo || 0), 0);
+    el.querySelector('[data-kpis]').innerHTML = `<div class="kpi"><small>Produtos contados</small><b>${N(contados)}</b></div>
+      <div class="kpi ${comDif.length ? 'laranja' : ''}"><small>Com diferença</small><b>${N(comDif.length)}</b></div>
+      <div class="kpi ${valorDif < 0 ? 'vermelho' : ''}"><small>Diferença em valor (custo)</small><b>${R$(valorDif)}</b></div>`;
+    const cont = el.querySelector('[data-lista]');
+    cont.innerHTML = tabelaHTML(f.slice(0, 500), [
+      { t: 'Código', v: p => esc(p.codigo) }, { t: 'Produto', v: p => `<b>${esc(p.descricao)}</b>` }, { t: 'Grupo', v: p => esc(p.grupo || '') },
+      { t: 'No sistema', v: p => `${N(p.estoque)} ${esc(p.unidade)}`, num: true },
+      { t: 'Contado', v: p => `<input type="number" step="any" data-cont="${p.id}" value="${contagem[p.id] ?? ''}" style="width:90px;text-align:right">`, num: true },
+      { t: 'Diferença', v: p => { const d = dif(p); return d ? `<b class="${d < 0 ? 'neg' : 'pos'}">${d > 0 ? '+' : ''}${N(d)}</b>` : ''; }, num: true },
+      { t: 'Valor', v: p => { const d = dif(p); return d ? R$(d * Number(p.custo || 0)) : ''; }, num: true }
+    ], { vazio: 'Nenhum produto no filtro.' }) + (f.length > 500 ? '<p class="suave">Mostrando 500 produtos. Use a busca ou o grupo para achar os outros.</p>' : '');
+    cont.querySelectorAll('[data-cont]').forEach(i => i.onchange = () => {
+      if (i.value === '') delete contagem[i.dataset.cont]; else contagem[i.dataset.cont] = Number(i.value);
+      desenhar(); el.querySelector(`[data-cont="${i.dataset.cont}"]`)?.focus();
+    });
+  };
+  const carregar = async () => {
+    try {
+      prods = await q(sb.from('produtos').select('*').order('descricao'));
+      const sel = el.querySelector('[data-grupo]'), atual = sel.value;
+      sel.innerHTML = '<option value="">Todos</option>' + [...new Set(prods.map(p => p.grupo).filter(Boolean))].sort().map(g => `<option ${g === atual ? 'selected' : ''}>${esc(g)}</option>`).join('');
+      desenhar();
+    } catch (e) { erro(e); }
+  };
+  el.querySelector('[data-busca]').oninput = desenhar;
+  el.querySelector('[data-grupo]').onchange = desenhar;
+  el.querySelector('[data-so-dif]').onchange = desenhar;
+  const ba = el.querySelector('[data-aplicar]');
+  if (ba) ba.onclick = async () => {
+    const lista = prods.filter(p => dif(p) !== 0);
+    if (!lista.length) return toast('Nenhuma diferença para lançar.');
+    const motivo = el.querySelector('[data-motivo]').value.trim() || 'Inventário';
+    if (!(await confirmar(`Lançar ajuste em ${lista.length} produto(s)? O saldo de cada um passa a ser o contado.`))) return;
+    try {
+      await q(sb.from('estoque_movimentos').insert(lista.map(p => ({ produto_id: p.id, tipo: 'ajuste', quantidade: dif(p), observacao: 'Ajuste: ' + motivo }))));
+      lista.forEach(p => delete contagem[p.id]);
+      toast(`Ajuste lançado em ${lista.length} produto(s).`, 'ok');
+    } catch (e) { erro(e); }
   };
   ctx.vivo(['produtos', 'estoque_movimentos'], carregar);
   await carregar();

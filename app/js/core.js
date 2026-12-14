@@ -215,7 +215,7 @@ export function criarCtx(container) {
     destruir() { limpar.forEach(f => { try { f(); } catch (e) { } }); limpar.length = 0; }
   };
 }
-export const pode = (...telas) => telas.some(t => estado.telas.includes(t));
+export const pode = (...telas) => telas.some(t => estado.telas.includes(t) || (estado.telasBase || []).includes(t));
 
 // ===================== cache de listas (ao vivo) =====================
 const cache = {};
@@ -300,29 +300,40 @@ export async function crud(ctx, cfg) {
 }
 
 // ===================== graficos simples (SVG) =====================
-export function graficoBarras(dados, { altura = 220, cor = '#f07b16', rotulo = d => d.r, valor = d => d.v } = {}) {
+// valores curtos para eixos e rótulos (R$ 12,3 mil / R$ 1,2 mi)
+export const curto = v => { const a = Math.abs(v), s = v < 0 ? '-' : '';
+  return a >= 1e6 ? `${s}${(a / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi` : a >= 1e3 ? `${s}${(a / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil` : `${s}${Math.round(a)}`; };
+function eixoY(min, max) {
+  const passo = (() => { const r = (max - min) / 4 || 1, e = Math.pow(10, Math.floor(Math.log10(r))); return [1, 2, 2.5, 5, 10].map(m => m * e).find(m => m >= r); })();
+  const lo = Math.floor(min / passo) * passo, hi = Math.ceil(max / passo) * passo, ts = [];
+  for (let t = lo; t <= hi + passo / 2; t += passo) ts.push(Math.round(t * 100) / 100);
+  return { lo, hi: hi === lo ? lo + 1 : hi, ts };
+}
+// barras com eixo, linha do zero e valores negativos abaixo do zero
+export function graficoBarras(dados, { altura = 240, cor = '#f07b16', corNeg = '#dc2626', rotulo = d => d.r, valor = d => d.v, mostrarValor = dados.length <= 14 } = {}) {
   if (!dados.length) return '<div class="vazio">Sem dados no período.</div>';
-  const w = Math.max(dados.length * 28, 300), max = Math.max(...dados.map(valor), 1);
-  const bw = w / dados.length;
-  return `<svg class="grafico" viewBox="0 0 ${w} ${altura}" preserveAspectRatio="none">
-    ${dados.map((d, i) => { const hh = (valor(d) / max) * (altura - 30); return `<g><title>${esc(rotulo(d))}: ${R$(valor(d))}</title>
-      <rect x="${i * bw + 3}" y="${altura - 20 - hh}" width="${bw - 6}" height="${hh}" rx="3" fill="${cor}"></rect>
-      <text x="${i * bw + bw / 2}" y="${altura - 5}" font-size="10" text-anchor="middle" fill="#6b7385">${esc(rotulo(d))}</text></g>`; }).join('')}
+  const W = 760, E = 56, T = 14, B = 26, vs = dados.map(d => Number(valor(d)) || 0);
+  const { lo, hi, ts } = eixoY(Math.min(0, ...vs), Math.max(0, ...vs));
+  const y = v => T + (altura - T - B) * (1 - (v - lo) / (hi - lo)), bw = (W - E) / dados.length;
+  return `<svg class="grafico" viewBox="0 0 ${W} ${altura}">
+    ${ts.map(t => `<line x1="${E}" x2="${W}" y1="${y(t)}" y2="${y(t)}" stroke="${t === 0 ? '#9aa1ad' : '#eceef2'}"/><text x="${E - 6}" y="${y(t) + 3}" font-size="10" text-anchor="end" fill="#8a91a0">${curto(t)}</text>`).join('')}
+    ${dados.map((d, i) => { const v = vs[i], y0 = y(0), y1 = y(v), x = E + i * bw;
+      return `<g><title>${esc(rotulo(d))}: ${R$(v)}</title><rect x="${x + bw * .18}" y="${Math.min(y0, y1)}" width="${bw * .64}" height="${Math.max(Math.abs(y1 - y0), v ? 1 : 0)}" rx="2" fill="${v < 0 ? corNeg : cor}"/>
+        ${mostrarValor && v ? `<text x="${x + bw / 2}" y="${v < 0 ? y1 + 11 : y1 - 4}" font-size="9.5" text-anchor="middle" fill="#4b5262">${curto(v)}</text>` : ''}
+        <text x="${x + bw / 2}" y="${altura - 8}" font-size="10" text-anchor="middle" fill="#6b7385">${esc(rotulo(d))}</text></g>`; }).join('')}
   </svg>`;
 }
-export function graficoLinha(dados, { altura = 220, valor = d => d.v, rotulo = d => d.r, marcarDe = null } = {}) {
+export function graficoLinha(dados, { altura = 240, valor = d => d.v, rotulo = d => d.r, marcarDe = null } = {}) {
   if (!dados.length) return '<div class="vazio">Sem dados.</div>';
-  const w = Math.max(dados.length * 18, 300);
-  const vs = dados.map(valor); const max = Math.max(...vs, 0), min = Math.min(...vs, 0);
-  const y = v => 10 + (altura - 40) * (1 - (v - min) / ((max - min) || 1));
-  const x = i => (i + .5) * (w / dados.length);
-  const pts = dados.map((d, i) => `${x(i)},${y(valor(d))}`).join(' ');
+  const W = 760, E = 56, T = 14, B = 26, vs = dados.map(d => Number(valor(d)) || 0);
+  const { lo, hi, ts } = eixoY(Math.min(0, ...vs), Math.max(0, ...vs));
+  const y = v => T + (altura - T - B) * (1 - (v - lo) / (hi - lo)), x = i => E + (i + .5) * ((W - E) / dados.length);
   const passo = Math.ceil(dados.length / 12);
-  return `<svg class="grafico" viewBox="0 0 ${w} ${altura}" preserveAspectRatio="none">
-    <line x1="0" x2="${w}" y1="${y(0)}" y2="${y(0)}" stroke="#dc2626" stroke-dasharray="4 4" stroke-width="1"/>
-    <polyline fill="none" stroke="#2563eb" stroke-width="2" points="${pts}"/>
-    ${dados.map((d, i) => `<circle cx="${x(i)}" cy="${y(valor(d))}" r="2.5" fill="${marcarDe && marcarDe(d) ? '#f07b16' : '#2563eb'}"><title>${esc(rotulo(d))}: ${R$(valor(d))}</title></circle>`).join('')}
-    ${dados.map((d, i) => i % passo === 0 ? `<text x="${x(i)}" y="${altura - 6}" font-size="10" text-anchor="middle" fill="#6b7385">${esc(rotulo(d))}</text>` : '').join('')}
+  return `<svg class="grafico" viewBox="0 0 ${W} ${altura}">
+    ${ts.map(t => `<line x1="${E}" x2="${W}" y1="${y(t)}" y2="${y(t)}" stroke="${t === 0 ? '#dc2626' : '#eceef2'}" ${t === 0 ? 'stroke-dasharray="4 4"' : ''}/><text x="${E - 6}" y="${y(t) + 3}" font-size="10" text-anchor="end" fill="#8a91a0">${curto(t)}</text>`).join('')}
+    <polyline fill="none" stroke="#2563eb" stroke-width="2" points="${dados.map((d, i) => `${x(i)},${y(vs[i])}`).join(' ')}"/>
+    ${dados.map((d, i) => `<circle cx="${x(i)}" cy="${y(vs[i])}" r="3" fill="${marcarDe && marcarDe(d) ? '#f07b16' : '#2563eb'}"><title>${esc(rotulo(d))}: ${R$(vs[i])}</title></circle>`).join('')}
+    ${dados.map((d, i) => i % passo === 0 ? `<text x="${x(i)}" y="${altura - 8}" font-size="10" text-anchor="middle" fill="#6b7385">${esc(rotulo(d))}</text>` : '').join('')}
   </svg>`;
 }
 

@@ -38,7 +38,7 @@ export async function painel(ctx) {
       const al = [];
       if (d.estoque_baixo > 0) al.push(`<a href="#/estoque">${d.estoque_baixo} produto(s) com estoque no mínimo ou abaixo</a>`);
       if (d.pagar_vencido > 0) al.push(`<a href="#/financeiro">${R$(d.pagar_vencido)} em contas a pagar vencidas</a>`);
-      if (d.receber_vencido > 0) al.push(`<a href="#/financeiro">${R$(d.receber_vencido)} a receber em atraso</a>`);
+      if (d.receber_vencido > 0) al.push(`<a href="#/receber">${R$(d.receber_vencido)} a receber em atraso</a>`);
       if (d.projecao.d30 < 0) al.push(`<a href="#/fluxo" class="neg">Saldo projetado negativo em 30 dias: ${R$(d.projecao.d30)}</a>`);
       el.querySelector('[data-alertas]').innerHTML = al.length ? '<ul>' + al.map(a => `<li>${a}</li>`).join('') + '</ul>' : '<div class="vazio">Tudo em dia.</div>';
     } catch (e) { erro(e); }
@@ -122,21 +122,12 @@ export async function indicadores(ctx) {
   await carregar();
 }
 
-// ===================== MARKETING =====================
-export async function marketing(ctx) {
-  const el = ctx.el;
-  el.innerHTML = `<div class="abas"><button class="aba ativa" data-aba="leads">Leads / contatos</button><button class="aba" data-aba="diario">Investimento e resultados</button>
-    <button class="aba" data-aba="camp">Campanhas</button><button class="aba" data-aba="canais">Canais</button><button class="aba" data-aba="integ">Integrações</button></div><div data-cont></div>`;
-  let sub = null;
-  const abrir = async aba => {
-    el.querySelectorAll('[data-aba]').forEach(x => x.classList.toggle('ativa', x.dataset.aba === aba));
-    if (sub) sub.destruir(); sub = criarCtx(el.querySelector('[data-cont]'));
-    await ({ leads: abaLeads, diario: abaDiario, camp: abaCampanhas, canais: abaCanais, integ: abaIntegracoes })[aba](sub);
-  };
-  ctx.aoSair(() => sub && sub.destruir());
-  el.querySelectorAll('[data-aba]').forEach(b => b.onclick = () => abrir(b.dataset.aba));
-  await abrir('leads');
-}
+// ===================== MARKETING (grupo do menu; cada aba virou uma tela) =====================
+export const marketing = ctx => abaLeads(ctx);          // código 'marketing' = Leads e contatos
+export const mkt_diario = ctx => abaDiario(ctx);
+export const mkt_campanhas = ctx => abaCampanhas(ctx);
+export const mkt_canais = ctx => abaCanais(ctx);
+export const mkt_integracoes = ctx => abaIntegracoes(ctx);
 
 const ST_LEAD = { novo: ['Novo', 'azul'], contato: ['Em contato', 'laranja'], orcamento: ['Orçamento', 'amarelo'], convertido: ['Virou cliente', 'verde'], perdido: ['Perdido', 'cinza'] };
 async function abaLeads(ctx) {

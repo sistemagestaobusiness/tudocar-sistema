@@ -134,14 +134,15 @@ async function detalheOrdem(ctx, id) {
     lista('funcionarios', { filtro: { ativo: true } }), lista('formas_pagamento', { ordem: 'ordem', filtro: { ativo: true } }),
     lista('areas_negocio', { ordem: 'ordem', filtro: { ativo: true } })]);
   const nomeArea = c => areas.find(a => a.codigo === c)?.nome || c || '';
-  const verCusto = pode('financeiro');
+  const verCusto = estado.usuario?.perfil === 'GESTOR'; // margem por item só para o gestor
+  const custoItem = i => Number(i.quantidade) * Number(i.tipo === 'peca' ? (Number(i.custo_unit) || Number(i.produtos?.custo) || 0) : (i.custo_unit || 0));
   let o, itens, pags, recs = [];
   const ck = montarChecklist(ctx, id);
   const carregar = async () => {
     try {
       [o, itens, pags, recs] = await Promise.all([
         q(sb.from('ordens').select('*, clientes(id, nome, telefone), veiculos(placa, marca, modelo, ano, cor), funcionarios(nome)').eq('id', id).single()),
-        q(sb.from('ordem_itens').select('*, funcionarios(nome)').eq('ordem_id', id).order('created_at')),
+        q(sb.from('ordem_itens').select('*, funcionarios(nome), produtos(custo)').eq('ordem_id', id).order('created_at')),
         q(sb.from('ordem_pagamentos').select('*, formas_pagamento(nome)').eq('ordem_id', id).order('criado_em')),
         pode('financeiro') ? q(sb.from('lancamentos').select('id, tipo, descricao, valor, vencimento, data_pagamento, status, forma_pagamento, origem')
           .eq('ordem_id', id).is('excluido_em', null).order('vencimento')) : Promise.resolve([])]);
@@ -188,8 +189,9 @@ async function detalheOrdem(ctx, id) {
         { t: 'Descrição', v: i => esc(i.descricao) + (i.codigo ? ` <small class="suave">[${esc(i.codigo)}]</small>` : '') },
         { t: 'Executor', v: i => esc(i.funcionarios?.nome || i.executor_nome || '') },
         { t: 'Qtd', v: i => N(i.quantidade), num: true }, { t: 'Valor un.', v: i => R$(i.valor_unit), num: true }, { t: 'Total', v: i => `<b>${R$(i.total)}</b>`, num: true },
-        ...(verCusto ? [{ t: 'Custo', v: i => R$(Number(i.quantidade) * Number(i.custo_unit)), num: true },
-          { t: 'Margem', v: i => pct(Number(i.total) - Number(i.quantidade) * Number(i.custo_unit), Number(i.total)), num: true }] : []),
+        ...(verCusto ? [{ t: 'Custo', v: i => custoItem(i) ? R$(custoItem(i)) + (Number(i.custo_unit) ? '' : ' <small class="suave" title="Sem custo no item: usado o custo do cadastro do produto">cad.</small>') : (i.tipo === 'peca' ? '<span class="tag vermelho" title="Peça sem custo: margem não confiável">sem custo</span>' : '<span class="suave">–</span>'), num: true },
+          { t: 'Margem R$', v: i => { const m = Number(i.total) - custoItem(i); return `<span class="${m < 0 ? 'neg' : ''}">${R$(m)}</span>`; }, num: true },
+          { t: 'Margem %', v: i => { const m = Number(i.total) - custoItem(i); return `<b class="${m < 0 ? 'neg' : ''}">${pct(m, Number(i.total))}</b>`; }, num: true }] : []),
         { t: '', v: i => trav ? '' : `<button class="btn peq perigo" data-del-item="${i.id}">✕</button>` }
       ], { vazio: 'Nenhum item lançado.' })}
       ${trav ? '' : `<div class="grade g4" style="margin-top:12px;grid-template-columns:110px 150px 2fr 1fr 80px 110px 1fr auto">
@@ -222,8 +224,8 @@ async function detalheOrdem(ctx, id) {
           <tr><td>Peças</td><td class="num">${R$(o.total_pecas)}</td></tr>
           <tr><td>Desconto</td><td class="num">${trav ? R$(o.desconto) : `<input data-desconto inputmode="decimal" style="width:110px;text-align:right" value="${Number(o.desconto).toFixed(2).replace('.', ',')}">`}</td></tr>
           <tr><td><b>Total</b></td><td class="num total-grande">${R$(o.total)}</td></tr>
-          ${verCusto ? `<tr><td>Custo dos itens</td><td class="num">${R$(o.custo_total)}</td></tr>
-          <tr><td>Margem bruta</td><td class="num"><b>${R$(o.total - o.custo_total)}</b> <small class="suave">${pct(o.total - o.custo_total, o.total)}</small></td></tr>` : ''}
+          ${verCusto ? (() => { const ct = itens.reduce((a, i) => a + custoItem(i), 0); return `<tr><td>Custo dos itens <small class="suave">(gestor)</small></td><td class="num">${R$(ct)}</td></tr>
+          <tr><td>Margem bruta <small class="suave">(gestor)</small></td><td class="num"><b class="${o.total - ct < 0 ? 'neg' : ''}">${R$(o.total - ct)}</b> <small class="suave">${pct(o.total - ct, o.total)}</small></td></tr>`; })() : ''}
           ${importada ? '' : `<tr><td>Pagamentos informados</td><td class="num">${R$(pago)}</td></tr>
           <tr><td>${pago > o.total + 0.009 ? '<span class="neg">Pagamentos acima do total</span>' : 'Fica a receber'}</td><td class="num"><b>${R$(Math.max(o.total - pago, 0))}</b></td></tr>`}
         </tbody></table>
@@ -317,7 +319,7 @@ async function detalheOrdem(ctx, id) {
     const d = el.querySelector('[data-desconto]');
     if (d) d.onchange = async () => { try { await q(sb.from('ordens').update({ desconto: numero(d.value) }).eq('id', id)); } catch (e) { erro(e); } };
   };
-  ctx.vivo(['ordens', 'ordem_itens', 'ordem_pagamentos', 'lancamentos'], carregar);
+  ctx.vivo(['ordens', 'ordem_itens', 'ordem_pagamentos', 'lancamentos', 'produtos'], carregar);
   await carregar();
 }
 

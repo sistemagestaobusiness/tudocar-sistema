@@ -38,7 +38,13 @@ a{color:var(--azul)}
 .lateral .marca b{color:#fff}
 .lateral .marca small{color:#93a0ba}
 #menu{flex:1;padding:4px 8px}
-.menu-grupo{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#97a1c4;margin:14px 10px 4px}
+.menu-bloco{margin-bottom:2px}
+.menu-grupo{display:flex;width:100%;align-items:center;justify-content:space-between;background:none;border:0;cursor:pointer;font:inherit;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#97a1c4;margin:10px 0 2px;padding:6px 10px;border-radius:8px;text-align:left}
+.menu-grupo:hover{color:#fff;background:rgba(255,255,255,.05)}
+.menu-grupo .seta{font-style:normal;font-size:12px;transition:transform .15s}
+.menu-bloco.fechado .seta{transform:rotate(-90deg)}
+.menu-bloco.fechado .menu-itens{display:none}
+.menu-itens{padding-left:4px}
 .menu-item{display:block;padding:8px 10px;border-radius:8px;color:var(--lateral-t);text-decoration:none;font-size:13.5px}
 .menu-item:hover{background:rgba(255,255,255,.07);color:#fff}
 .menu-item.ativo{background:var(--primaria);color:#fff}
@@ -121,7 +127,7 @@ tfoot td{font-weight:700;background:#f8fafc}
 .toast.erro{background:var(--vermelho)} .toast.ok{background:var(--verde)}
 
 /* graficos */
-.grafico{width:100%;height:220px}
+.grafico{width:100%;height:auto;max-height:280px;display:block}
 .barra-h{height:8px;background:#eef1f6;border-radius:5px;overflow:hidden}
 .barra-h i{display:block;height:100%;background:var(--primaria)}
 
@@ -168,3 +174,135 @@ tfoot td{font-weight:700;background:#f8fafc}
   body.imprimir-modal .modal-corpo{overflow:visible!important;max-height:none!important}
   body.imprimir-modal .modal-cab,body.imprimir-modal .modal-rod{display:none!important}
 }
+
+/* fluxo de caixa em grade */
+.fluxo-grade{background:#fff;border:1px solid var(--borda);border-radius:var(--raio)}
+table.fluxo{border-collapse:collapse;font-size:12.5px;white-space:nowrap}
+table.fluxo th,table.fluxo td{padding:5px 8px;border-bottom:1px solid #eef0f4}
+table.fluxo .fx-nome{position:sticky;left:0;background:#fff;min-width:220px;text-align:left;z-index:1}
+table.fluxo th{background:#f6f7fa;position:sticky;top:0}
+table.fluxo th.fx-nome{z-index:2;background:#f6f7fa}
+table.fluxo .fx-prev{background:#f3f7ff}
+table.fluxo tr.fx-tipo td{font-weight:700;background:#f9fafb}
+table.fluxo tr.fx-saldo td{font-weight:700;color:var(--marca-azul);background:#eef1f6}
+table.fluxo tr.fx-grupo{cursor:pointer}
+table.fluxo tr.fx-grupo td{font-weight:600}
+table.fluxo tr.fx-grupo:hover td{background:#fff7ee}
+table.fluxo tr.fx-cat td.fx-nome{padding-left:28px;color:var(--suave)}
+table.fluxo td.fx-clica{cursor:pointer;text-decoration:underline dotted}
+table.fluxo .fx-seta{display:inline-block;width:12px}
+
+/* fluxo: vencidos e conferência com o extrato */
+table.fluxo td.fx-venc { background: #fdecea; color: #b71c1c; font-weight: 600; }
+.card.fx-alerta { border-left: 4px solid #c62828; background: #fff5f5; }
+
+/* barras horizontais (ranking) */
+.barras-h { display: grid; gap: 6px; }
+.bh-linha { display: grid; grid-template-columns: minmax(180px, 38%) 1fr 120px; gap: 10px; align-items: center; cursor: pointer; padding: 2px 4px; border-radius: 6px; }
+.bh-linha:hover { background: #f5f6f8; }
+.bh-nome { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+.bh-barra { background: #f0f1f4; border-radius: 4px; height: 14px; overflow: hidden; }
+.bh-barra i { display: block; height: 100%; background: #16a34a; border-radius: 4px; }
+.bh-valor { text-align: right; font-size: 13px; }
+
+/* ===== Padrão técnico (04/12/2026): compacto, bordas suaves, menos espaço vazio ===== */
+:root{
+  --fundo:#f3f4f7; --borda:#dfe3ea; --borda-suave:#ebeef3; --texto:#1f2633; --suave:#667085;
+  --raio:6px; --sombra:0 1px 2px rgba(16,24,40,.04);
+  font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;
+}
+body{font-size:13px;line-height:1.4}
+h2{font-size:13.5px;font-weight:600;margin-bottom:8px;color:var(--marca-azul)}
+.tela{padding:12px 16px}
+.topo{padding:8px 16px;border-bottom-width:2px}
+.topo h1{font-size:15px;font-weight:600}
+.usuario{font-size:12px}
+/* menu lateral */
+.lateral{width:220px}
+.marca-lateral{padding:12px 14px 8px}
+.marca-lateral img{max-width:170px}
+.menu-grupo{font-size:10.5px;margin:6px 0 1px;padding:5px 10px;border-radius:4px}
+.menu-item{padding:5px 10px;font-size:12.5px;border-radius:4px}
+.menu-item.ativo{font-weight:600}
+/* cartões e indicadores */
+.card{padding:10px 12px;margin-bottom:10px;border-color:var(--borda-suave)}
+.kpis{grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;margin-bottom:10px}
+.kpi{padding:8px 12px;border-color:var(--borda-suave)}
+.kpi small{font-size:11px;text-transform:uppercase;letter-spacing:.03em}
+.kpi b{font-size:17px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}
+.kpi .sub{font-size:11px;margin-top:2px}
+.kpi.verde,.kpi.amarelo,.kpi.vermelho{border-left-width:3px}
+.card.fx-alerta{border-left-width:3px}
+.grade{gap:8px}
+/* filtros e campos */
+.barra{gap:6px 8px;margin-bottom:8px}
+label{gap:2px;font-size:11px;font-weight:500;letter-spacing:.01em}
+input,select,textarea{font-size:12.5px;padding:4px 8px;height:30px;border-radius:4px;border-color:var(--borda)}
+textarea{height:auto;min-height:56px}
+input[type=checkbox],input[type=radio]{height:auto}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--primaria);box-shadow:0 0 0 2px rgba(239,131,30,.15)}
+.btn{padding:5px 12px;font-size:12.5px;border-radius:4px;height:30px;line-height:18px}
+.btn.peq{padding:2px 8px;font-size:11.5px;height:24px;line-height:18px}
+.btn.largo{height:auto;padding:9px}
+.btn.link{height:auto}
+/* tabelas */
+.tabela-wrap{border-color:var(--borda-suave);border-radius:var(--raio)}
+table{font-variant-numeric:tabular-nums}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.03em;padding:6px 8px;background:#f6f7f9;color:#5b6475}
+td{padding:4px 8px;font-size:12.5px;border-bottom-color:var(--borda-suave);line-height:1.35}
+tbody tr:nth-child(even){background:#fbfbfc}
+tbody tr:hover{background:#fff6ec}
+tfoot td{background:#f6f7f9}
+.vazio{padding:16px}
+.trunc{display:inline-block;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
+/* etiquetas e abas */
+.tag{padding:1px 6px;border-radius:3px;font-size:11px;font-weight:600}
+.abas{margin-bottom:8px}
+.aba{padding:6px 12px;font-size:12.5px}
+.total-grande{font-size:20px;font-weight:700}
+/* modal */
+.modal{border-radius:8px}
+.modal-cab{padding:10px 14px}
+.modal-cab h3{font-size:14px}
+.modal-corpo{padding:12px 14px;gap:8px}
+.modal-rod{padding:10px 14px}
+.toast{border-radius:6px;font-size:12.5px}
+
+/* ===== Fluxo de caixa no padrão Drogarema (05/12/2026) ===== */
+.fx-cab{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}
+.fx-sub{font-size:11.5px}
+.fx-ctrl{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+label.fx-inline{flex-direction:row;align-items:center;gap:6px}
+.fx-lbl{min-width:120px;text-align:center;font-size:13.5px;color:var(--marca-azul)}
+.fx-seg{display:inline-flex;border:1px solid var(--borda);border-radius:4px;overflow:hidden;height:30px}
+.fx-seg button{border:0;border-right:1px solid var(--borda);background:#fff;padding:0 12px;font:inherit;font-size:12.5px;font-weight:600;color:#475069;cursor:pointer}
+.fx-seg button:last-child{border-right:0}
+.fx-seg button.on{background:var(--marca-azul);color:#fff}
+.fx-leg{display:flex;flex-wrap:wrap;gap:14px;align-items:center;font-size:11.5px;color:var(--suave);margin:6px 0 8px}
+.fx-leg i{display:inline-block;width:14px;height:10px;border:1px solid #d0d5dd;background:#fff;vertical-align:middle;margin-right:5px}
+.fx-leg i.p{background:#eef4ff;border-color:#c7d7fe}.fx-leg i.v{background:#fdecea;border-color:#f5c2c0}.fx-leg i.h{width:2px;border:0;background:var(--primaria)}
+.card.fx-rola{padding:0;max-height:74vh;overflow:auto}
+table.fx2{border-collapse:separate;border-spacing:0;width:100%;font-size:12.5px}
+table.fx2 th,table.fx2 td{padding:4px 8px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--borda-suave);font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-variant-numeric:tabular-nums}
+table.fx2 th{font-family:inherit;font-weight:600;font-size:11px;color:var(--suave);text-transform:none;letter-spacing:0;padding:7px 8px;position:sticky;top:0;background:#fff;z-index:2}
+table.fx2 th.fds{color:#a3aab8}
+table.fx2 .l{text-align:left;font-family:"Segoe UI",system-ui,sans-serif;position:sticky;left:0;background:#fff;z-index:1;min-width:240px;max-width:320px;overflow:hidden;text-overflow:ellipsis;padding-left:12px}
+table.fx2 th.l{z-index:3;color:var(--marca-azul);font-size:12px}
+table.fx2 .prev{background:#eef4ff;color:#344a8a}
+table.fx2 .hoje{box-shadow:inset 2px 0 0 var(--primaria)}
+table.fx2 .tot{background:#f4f5f7;font-weight:600}
+table.fx2 td.venc{background:#fdecea;color:#b71c1c;font-weight:600}
+table.fx2 td.neg{color:var(--vermelho)}
+table.fx2 tr.grp td{font-weight:600}
+table.fx2 tr.grp td.l{cursor:pointer}
+table.fx2 tr.grp:hover td.l{color:var(--primaria)}
+table.fx2 tr.cat td{color:#5b6475;font-size:12px}
+table.fx2 tr.cat td.l{padding-left:32px}
+table.fx2 td.clica{cursor:pointer}
+table.fx2 td.clica:hover{outline:1px solid var(--primaria);outline-offset:-1px}
+table.fx2 tr.sec td{background:var(--marca-azul);color:#fff;font-family:"Segoe UI",system-ui,sans-serif;font-weight:600;font-size:11px;letter-spacing:.06em;text-transform:uppercase;padding:5px 8px}
+table.fx2 tr.sec td.l{background:var(--marca-azul)}
+table.fx2 tr.saldo td{font-weight:700;border-bottom:1px solid #d0d5dd;color:var(--marca-azul)}
+table.fx2 tr.saldo td.neg{color:var(--vermelho)}
+table.fx2 tbody tr:nth-child(even){background:transparent}
+table.fx2 .chev{display:inline-block;width:14px;color:var(--suave)}
