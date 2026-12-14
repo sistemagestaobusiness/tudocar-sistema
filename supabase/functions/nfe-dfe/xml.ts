@@ -72,7 +72,7 @@ export function lerDocumento(schema: string, xml: string): Documento {
       const custo = v(p.vProd) - v(p.vDesc) + v(p.vFrete) + v(p.vSeg) + v(p.vOutro) + v(ipi) + v(icms.vICMSST) + v(icms.vFCPST);
       return {
         n: txt(d['@nItem']), codigo: txt(p.cProd), ean: txt(p.cEAN), descricao: txt(p.xProd), ncm: txt(p.NCM), cfop: txt(p.CFOP),
-        unidade: txt(p.uCom), quantidade: num(p.qCom), valor_unit: num(p.vUnCom), valor: num(p.vProd), desconto: num(p.vDesc),
+        unidade: txt(p.uCom), quantidade: num(p.qCom), valor_unit: num(p.vUnCom), unidade_trib: txt(p.uTrib), quantidade_trib: num(p.qTrib), valor: num(p.vProd), desconto: num(p.vDesc),
         ipi: num(ipi), st: num(icms.vICMSST), custo_total: Math.round(custo * 100) / 100,
       };
     });
