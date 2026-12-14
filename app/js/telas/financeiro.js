@@ -461,24 +461,27 @@ export async function conciliacao(ctx) {
   const contas = (await lista('contas_bancarias', { filtro: { ativa: true } })).filter(c => c.tipo !== 'caixa');
   el.innerHTML = `<div class="barra"><label>Conta<select data-conta>${contas.map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select></label>
     <label>De<input type="date" data-de value="${addDias(hojeISO(), -30)}"></label><label>Até<input type="date" data-ate value="${hojeISO()}"></label>
-    <label>Mostrar<select data-mostra><option value="pend">Pendentes</option><option value="">Todas</option></select></label><span class="espaco"></span>
+    <label>Mostrar<select data-mostra><option value="pend">Pendentes</option><option value="">Todas</option></select></label>
+    <label>Movimento<div class="fx-seg" role="tablist"><button type="button" data-dc="" class="on">Todos</button><button type="button" data-dc="d">Débitos</button><button type="button" data-dc="c">Créditos</button></div></label><span class="espaco"></span>
     <label class="btn primario" style="cursor:pointer">Importar extrato (OFX ou PDF)<input type="file" accept=".ofx,.OFX,.pdf,.PDF" data-ofx hidden></label>
     <button class="btn verde" data-aceitar>Aceitar todas as sugestões</button></div>
     <div class="kpis" data-kpis></div><div data-lista></div>`;
-  let sugestoes = [], linhas = [], lancs = {};
+  let sugestoes = [], linhas = [], lancs = {}, dc = '';   // dc: '' todos, 'd' só débitos (saídas), 'c' só créditos (entradas)
   const carregar = async () => {
     const conta = el.querySelector('[data-conta]').value; if (!conta) { el.querySelector('[data-lista]').innerHTML = '<div class="card vazio">Cadastre uma conta bancária no Financeiro.</div>'; return; }
     const de = el.querySelector('[data-de]').value, ate = el.querySelector('[data-ate]').value;
     try {
       let qb = sb.from('extrato_linhas').select('*, lancamentos(descricao, valor, tipo, vencimento)').eq('conta_bancaria_id', conta).gte('data', de).lte('data', ate).order('data');
       if (el.querySelector('[data-mostra]').value === 'pend') qb = qb.is('lancamento_id', null).eq('ignorada', false);
+      if (dc === 'd') qb = qb.lt('valor', 0); else if (dc === 'c') qb = qb.gt('valor', 0);
       [linhas, sugestoes] = await Promise.all([q(qb), rpc('fn_conciliacao_sugestoes', { p_conta: conta, p_ini: de, p_fim: ate })]);
       const ids = sugestoes.map(s => s.lancamento_id);
       lancs = {};
       if (ids.length) (await q(sb.from('lancamentos').select('id, descricao, valor, vencimento, data_pagamento, status').in('id', ids))).forEach(l => lancs[l.id] = l);
       const todas = await q(sb.from('extrato_linhas').select('valor, lancamento_id, ignorada').eq('conta_bancaria_id', conta).gte('data', de).lte('data', ate));
-      const [saldoSis, saldoExt, fora] = await Promise.all([rpc('fn_saldo_conta', { p_conta: conta, p_data: ate }), rpc('fn_saldo_extrato', { p_conta: conta, p_data: ate }),
+      let [saldoSis, saldoExt, fora] = await Promise.all([rpc('fn_saldo_conta', { p_conta: conta, p_data: ate }), rpc('fn_saldo_extrato', { p_conta: conta, p_data: ate }),
         rpc('fn_titulos_fora_extrato', { p_conta: conta, p_ini: de, p_fim: ate })]);
+      if (dc) fora = fora.filter(t => (t.tipo === 'entrada') === (dc === 'c'));
       const dif = saldoExt == null ? null : Math.round((Number(saldoSis) - Number(saldoExt)) * 100) / 100;
       const semTitulo = todas.filter(t => !t.lancamento_id && !t.ignorada);
       el.querySelector('[data-kpis]').innerHTML = `<div class="kpi"><small>Linhas no extrato</small><b>${todas.length}</b></div>
@@ -491,9 +494,10 @@ export async function conciliacao(ctx) {
         <p class="suave">Movimento no extrato sem título: ${semTitulo.length} (${R$(semTitulo.reduce((a, t) => a + Number(t.valor), 0))}).
         Títulos pagos nesta conta que não estão no extrato: ${fora.length} (${R$(fora.reduce((a, t) => a + (t.tipo === 'entrada' ? 1 : -1) * Number(t.valor), 0))}).</p></div>` : '';
       const cont = el.querySelector('[data-lista]');
-      cont.innerHTML = avisoDif + '<h2>Extrato do banco</h2>' + tabelaHTML(linhas, [
+      const rotDC = dc === 'd' ? ' · só débitos' : dc === 'c' ? ' · só créditos' : '';
+      cont.innerHTML = avisoDif + `<h2>Extrato do banco${rotDC}</h2>` + tabelaHTML(linhas, [
         { t: 'Data', v: l => dataBR(l.data) }, { t: 'Histórico do banco', v: l => esc(l.descricao || '') + (l.documento ? ` <small class="suave">${esc(l.documento)}</small>` : '') },
-        { t: 'Valor', v: l => `<b class="${l.valor < 0 ? 'neg' : 'pos'}">${R$(l.valor)}</b>`, num: true },
+        { t: 'Valor', v: l => `<b class="${l.valor < 0 ? 'neg' : 'pos'}">${R$(l.valor)}</b>`, num: true, total: ls => `${R$(ls.reduce((a, l) => a + Number(l.valor), 0))} <small class="suave">(${ls.length})</small>` },
         { t: 'Situação / sugestão', v: l => {
           if (l.lancamento_id) return `<span class="tag verde">conciliada</span> ${esc(l.lancamentos?.descricao || '')}`;
           if (l.ignorada) return '<span class="tag cinza">ignorada</span>';
@@ -506,8 +510,8 @@ export async function conciliacao(ctx) {
           const s = sugestoes.find(x => x.linha_id === l.id);
           return `${s ? `<button class="btn peq verde" data-ok="${l.id}">Aceitar</button>` : ''} <button class="btn peq" data-buscar="${l.id}">Escolher título</button>
             <a class="btn peq" href="#/${l.valor > 0 ? 'receber' : 'financeiro'}" title="Sem título não concilia: lance no ${l.valor > 0 ? 'Contas a receber' : 'Contas a pagar'} e volte aqui">Lançar título</a>`;
-        } }], { vazio: 'Nenhuma linha. Importe o extrato OFX do banco.' })
-        + `<h2 style="margin-top:18px">Títulos pagos nesta conta que não estão no extrato</h2>`
+        } }], { rodape: true, vazio: dc ? 'Nenhuma linha neste filtro.' : 'Nenhuma linha. Importe o extrato do banco (OFX ou PDF).' })
+        + `<h2 style="margin-top:18px">Títulos pagos nesta conta que não estão no extrato${rotDC}</h2>`
         + tabelaHTML(fora, [{ t: 'Pago em', v: t => dataBR(t.data_pagamento) }, { t: 'Vencimento', v: t => dataBR(t.vencimento) },
           { t: 'Título', v: t => `${t.tipo === 'entrada' ? '<span class="tag verde">receber</span>' : '<span class="tag laranja">pagar</span>'} ${esc(t.descricao)}${t.documento ? ` <small class="suave">${esc(t.documento)}</small>` : ''}` },
           { t: 'Valor', v: t => `<b class="${t.tipo === 'entrada' ? 'pos' : 'neg'}">${R$(t.tipo === 'entrada' ? t.valor : -t.valor)}</b>`, num: true }],
@@ -588,6 +592,7 @@ export async function conciliacao(ctx) {
     toast(`${ok} conciliada(s).`, 'ok');
   };
   el.querySelectorAll('select, input[type=date]').forEach(i => i.onchange = carregar);
+  el.querySelectorAll('[data-dc]').forEach(b => b.onclick = () => { dc = b.dataset.dc; el.querySelectorAll('[data-dc]').forEach(x => x.classList.toggle('on', x === b)); carregar(); });
   ctx.vivo(['extrato_linhas', 'extrato_saldos', 'lancamentos', 'contas_bancarias'], carregar);
   await carregar();
 }
