@@ -8,10 +8,11 @@
 //   consultar            → busca documentos novos a partir do último NSU (respeita o limite de 1 por hora)
 //   manifestar           → {chave} Ciência da Operação (libera o XML completo)
 //   baixar_xml           → {chave} pede o XML completo de uma nota já com ciência
+//   importar_xml         → {xml} grava uma NF-e autorizada enviada à mão (não fala com a SEFAZ, não usa o PC da loja)
 // Chamada pelo agendamento (pg_cron) com o cabeçalho x-cron-token (gerado no Vault; ninguém digita).
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { abrirPfx, ErroAmigavel, eventoCienciaAssinado, type Certificado } from './cert.ts';
-import { gunzipBase64, lerDocumento, lerRetornoDist, lerRetornoEvento } from './xml.ts';
+import { gunzipBase64, lerDocumento, lerRetornoDist, lerRetornoEvento, lerXmlManual } from './xml.ts';
 import { ACTION_DIST, ACTION_EVENTO, envelopeDist, envelopeEvento, exigirPcLigado, postSoap, testarConexao, URL_DIST, URL_EVENTO, usarBanco } from './sefaz.ts';
 
 const URL = Deno.env.get('SUPABASE_URL')!;
@@ -20,7 +21,8 @@ const publicas = (() => { try { return JSON.parse(Deno.env.get('SUPABASE_PUBLISH
 const CHAVE_SERVICO = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || segredos.default;
 const CHAVE_PUBLICA = Deno.env.get('SUPABASE_ANON_KEY') || publicas.default || Deno.env.get('SUPABASE_PUBLISHABLE_KEY');
 const ORIGENS = ['https://tudocar.pages.dev', 'http://localhost:5500', 'http://127.0.0.1:5500', 'http://localhost:5502', 'http://127.0.0.1:5502'];
-const MAX_CORPO = 300_000;   // tamanho máximo do pedido (o A1 em base64 tem menos de 200 KB)
+const MAX_CORPO = 3_000_000; // tamanho máximo do pedido (XML de nota grande; o A1 tem limite próprio de 200 KB)
+const MAX_XML = 2_500_000;   // XML de NF-e enviado à mão
 const MAX_PAGINAS = 2;       // cada página traz até 50 documentos; o resto vem na próxima rodada (sem espera)
 const ESPERA_MIN = 61;       // minutos de espera quando não há documento novo (regra da SEFAZ: 1 hora)
 
@@ -170,6 +172,29 @@ async function baixarXml(chave: string, usuario: string) {
   return { ok: ret.cStat === '138', cstat: ret.cStat, motivo: ret.xMotivo, documentos: docs };
 }
 
+// XML enviado à mão: confere se é NF-e autorizada destinada ao CNPJ da empresa e grava como nota completa.
+// Não consulta a SEFAZ (não gasta o limite de 1 por hora) e não precisa do PC da loja.
+async function importarXml(xmlBruto: string, usuario: string) {
+  const xml = String(xmlBruto || '').replace(/^\uFEFF/, '').trim();
+  if (!xml) throw new ErroAmigavel('Arquivo vazio.');
+  if (xml.length > MAX_XML) throw new ErroAmigavel('Arquivo grande demais para um XML de NF-e.');
+  const r = lerXmlManual(xml);
+  if (r.modelo && r.modelo !== '55') throw new ErroAmigavel(`Este XML é de modelo ${r.modelo} (NFC-e/outro). Só NF-e modelo 55 entra aqui.`);
+  const cfg = (await rpc<any>(admin, 'fn_nfe_srv_certificado'))?.config;   // mesma leitura da configuração usada nas consultas
+  const so = (x: unknown) => String(x ?? '').replace(/\W/g, '').toUpperCase();
+  if (!cfg?.cnpj) throw new ErroAmigavel('O CNPJ da empresa ainda não está configurado (instale o certificado primeiro).');
+  if (so(r.cnpjDest) !== so(cfg.cnpj)) {
+    throw new ErroAmigavel(`Esta nota não foi emitida para a empresa: destinatário ${r.cnpjDest || 'sem CNPJ'}. Só entram notas de compra da Tudocar.`);
+  }
+  const { data: antes } = await admin.from('nfe_recebidas').select('completa, status').eq('chave', r.chave).maybeSingle();
+  await rpc(admin, 'fn_nfe_srv_documento', { p_tipo: 'procNFe', p_nsu: null, p_d: r.doc.dados, p_xml: xml });
+  const d = r.doc.dados as any;
+  const situacao = !antes ? 'nova' : antes.completa ? 'ja_existia' : 'completada';
+  const { error: e2 } = await admin.from('nfe_consultas').insert({ origem: 'xml', motivo: `${r.chave}: XML importado à mão (${situacao})`, documentos: 1, usuario });
+  if (e2) console.error('nfe_consultas:', e2.message);
+  return { ok: true, situacao, chave: r.chave, emitente: d.emitente, numero: d.numero, valor: d.valor, emissao: d.emissao, status: antes?.status ?? 'nova' };
+}
+
 async function instalarCertificado(corpo: any, usuario: string) {
   const pfx = String(corpo.pfx || ''), senha = String(corpo.senha ?? ''), uf = String(corpo.uf || '');
   if (!pfx) throw new ErroAmigavel('Escolha o arquivo .pfx do certificado.');
@@ -209,13 +234,14 @@ Deno.serve(async (req) => {
     let corpo: any = {};
     try { corpo = JSON.parse(texto || '{}'); } catch { corpo = {}; }
     const acao = String(corpo.acao || '');
-    if (!['status', 'instalar_certificado', 'consultar', 'manifestar', 'baixar_xml'].includes(acao)) return json(req, { ok: false, motivo: 'Ação inválida.' }, 400);
+    if (!['status', 'instalar_certificado', 'consultar', 'manifestar', 'baixar_xml', 'importar_xml'].includes(acao)) return json(req, { ok: false, motivo: 'Ação inválida.' }, 400);
     const quem = await identificar(req, acao);
     if (acao === 'status') return json(req, await status());
     if (acao === 'instalar_certificado') return json(req, await instalarCertificado(corpo, quem.usuario));
     if (acao === 'consultar') return json(req, await consultar(quem.origem, quem.usuario));
     if (acao === 'manifestar') return json(req, await manifestar(String(corpo.chave || ''), quem.usuario));
     if (acao === 'baixar_xml') return json(req, await baixarXml(String(corpo.chave || ''), quem.usuario));
+    if (acao === 'importar_xml') return json(req, await importarXml(String(corpo.xml || ''), quem.usuario));
   } catch (e) {
     if (e instanceof Response) return json(req, { ok: false, motivo: await e.text() }, e.status);
     if (e instanceof ErroAmigavel) return json(req, { ok: false, motivo: e.message }, 400);

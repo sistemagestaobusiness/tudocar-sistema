@@ -108,6 +108,32 @@ export function lerDocumento(schema: string, xml: string): Documento {
   return null;
 }
 
+// XML de NF-e enviado à mão pelo usuário (baixado do Oficina Inteligente, do e-mail do fornecedor ou do portal).
+// Só aceita a nota AUTORIZADA (nfeProc com protocolo 100/150) e devolve também o CNPJ do destinatário para conferir.
+export function lerXmlManual(xml: string) {
+  let o: any;
+  try { o = parser.parse(xml); } catch { throw new ErroAmigavel('O arquivo não é um XML válido.'); }
+  if (!o?.nfeProc) {
+    if (o?.NFe) throw new ErroAmigavel('Este XML não tem o protocolo de autorização da SEFAZ (é só a nota assinada). Use o XML "procNFe" da nota autorizada.');
+    if (o?.resNFe || o?.procEventoNFe || o?.resEvento) throw new ErroAmigavel('Este arquivo é um resumo ou evento, não o XML completo da nota.');
+    throw new ErroAmigavel('Este arquivo não é o XML de uma NF-e.');
+  }
+  const inf = o.nfeProc.NFe?.infNFe;
+  if (!inf) throw new ErroAmigavel('XML de NF-e incompleto (sem infNFe).');
+  const prot = o.nfeProc.protNFe?.infProt || {};
+  const cStat = txt(prot.cStat);
+  if (!['100', '150'].includes(String(cStat))) {
+    throw new ErroAmigavel(`A nota no XML não está autorizada (protocolo ${cStat ?? 'ausente'}${prot.xMotivo ? ' - ' + txt(prot.xMotivo) : ''}).`);
+  }
+  const chaveId = String(inf['@Id'] || '').replace(/^NFe/, '');
+  const chaveProt = txt(prot.chNFe);
+  if (!/^\d{44}$/.test(chaveId) || (chaveProt && chaveProt !== chaveId)) throw new ErroAmigavel('A chave de acesso do XML está inválida ou não bate com o protocolo.');
+  const doc = lerDocumento('procNFe', xml);
+  if (!doc || doc.tipo !== 'procNFe') throw new ErroAmigavel('Não consegui ler esta NF-e.');
+  const dest = inf.dest || {};
+  return { doc, chave: chaveId, cnpjDest: txt(dest.CNPJ) ?? txt(dest.CPF), modelo: txt(inf.ide?.mod), protocolo: txt(prot.nProt) };
+}
+
 export type RetornoDist = { cStat: string; xMotivo: string; ultNSU: string; maxNSU: string; docs: { nsu: string; schema: string; b64: string }[] };
 
 export function lerRetornoDist(soap: string): RetornoDist {
