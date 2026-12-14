@@ -37,6 +37,8 @@ export async function notas_entrada(ctx) {
       <label>Situação<select data-st><option value="pend">Para conferir / lançar</option><option value="lancada">Lançadas</option><option value="ignorada">Ignoradas</option><option value="">Todas</option></select></label>
       <label>Emitidas de<input type="date" data-de value="${addDias(hojeISO(), -120)}"></label><label>até<input type="date" data-ate value="${hojeISO()}"></label>
       <label style="min-width:240px">Buscar<input type="search" data-busca placeholder="Fornecedor, CNPJ, número, chave"></label>
+      <span class="espaco"></span>
+      <button class="btn" data-importar title="Lançar uma nota a partir do arquivo XML (Oficina Inteligente, e-mail do fornecedor, portal)">Importar XML</button>
     </div>
     <div class="kpis" data-kpis></div><div data-lista><div class="vazio">Carregando…</div></div>
     <details class="card" style="margin-top:12px"><summary><b>Últimas consultas à SEFAZ</b></summary><div data-hist></div></details>`;
@@ -162,6 +164,7 @@ export async function notas_entrada(ctx) {
   };
   el.querySelectorAll('select, input[type=date]').forEach(i => i.onchange = carregar);
   el.querySelector('[data-busca]').oninput = desenhar;
+  el.querySelector('[data-importar]').onclick = () => importarXml(id => abrirNota(id));
   ctx.vivo(['nfe_recebidas', 'nfe_config', 'nfe_consultas', 'nfe_eventos', 'nfe_agente', 'lancamentos'], carregar);
   const relogio = setInterval(() => { if (cfg) desenharCfg(); }, 30000);   // libera o botão quando passar a hora
   ctx.aoSair(() => clearInterval(relogio));
@@ -421,6 +424,57 @@ async function corpoNota(n, mudouPorOutro) {
 function confirmarEstoque(sel) {
   const novos = sel.filter(e => !e.produto_id).length;
   return confirmar(`Dar entrada de ${sel.length} item(ns) no estoque?${novos ? ` ${novos} produto(s) novo(s) serão cadastrados.` : ''}`, 'Entrada no estoque');
+}
+
+// ===================== XML enviado à mão =====================
+// O usuário escolhe um ou mais arquivos .xml de NF-e autorizada. A função nfe-dfe confere (nota autorizada,
+// destinatário = CNPJ da empresa) e grava como nota completa; daí segue a conferência e o lançamento normais.
+// Não consulta a SEFAZ e não precisa do PC da loja.
+const SIT_XML = { nova: ['Nova', 'verde'], completada: ['XML completou o resumo', 'verde'], ja_existia: ['Já estava no sistema', 'cinza'], erro: ['Não entrou', 'vermelho'] };
+function importarXml(abrir) {
+  const resultados = [];
+  abrirModal({ titulo: 'Importar XML de nota de compra', largo: true, corpo: `
+    <p>Escolha o(s) arquivo(s) <b>.xml</b> da NF-e de compra. Serve o XML baixado do <b>Oficina Inteligente</b> (Monitor SEFAZ),
+    o que o fornecedor manda por e-mail ou o do portal da NF-e.</p>
+    <p class="suave">Só entram notas <b>autorizadas</b> e emitidas <b>para o CNPJ da Tudocar</b>. Se a nota já estiver aqui, nada é duplicado.
+    A importação não consulta a SEFAZ, então não gasta o limite de 1 consulta por hora.</p>
+    <label>Arquivos XML<input type="file" accept=".xml,text/xml,application/xml" multiple data-arqs></label>
+    <div data-res style="margin-top:10px"></div>`,
+    botoes: [{ texto: 'Fechar' }, { texto: 'Importar', classe: 'primario', acao: async c => {
+      const arqs = [...c.querySelector('[data-arqs]').files];
+      if (!arqs.length) throw new Error('Escolha pelo menos um arquivo .xml.');
+      const box = c.querySelector('[data-res]');
+      for (const [i, arq] of arqs.entries()) {
+        box.innerHTML = `<div class="suave">Importando ${i + 1} de ${arqs.length}: ${esc(arq.name)}…</div>` + tabela();
+        try {
+          if (arq.size > 2_500_000) throw new Error('Arquivo grande demais para um XML de NF-e.');
+          const r = await funcao('importar_xml', { xml: await arq.text() });
+          if (!r.ok) throw new Error(r.motivo || 'Não foi possível importar.');
+          resultados.unshift({ arquivo: arq.name, ...r });
+        } catch (e) { resultados.unshift({ arquivo: arq.name, situacao: 'erro', motivo: e.message }); }
+      }
+      c.querySelector('[data-arqs]').value = '';
+      const ok = resultados.filter(x => x.situacao !== 'erro').length;
+      box.innerHTML = tabela() + (ok ? `<p class="suave">Clique numa nota para conferir e lançar. Se ela não aparecer na lista, confira o filtro de datas (emissão).</p>` : '');
+      ligar(box);
+      toast(`${ok} de ${arqs.length} XML importado(s).`, ok === arqs.length ? 'ok' : 'erro');
+      return false;   // deixa a janela aberta com o resultado
+    } }] });
+  function tabela() {
+    return tabelaHTML(resultados, [
+      { t: 'Arquivo', v: x => esc(x.arquivo) },
+      { t: 'Resultado', v: x => { const [t, cor] = SIT_XML[x.situacao] || [x.situacao, 'cinza']; return `<span class="tag ${cor}">${t}</span>${x.motivo ? `<div class="suave" style="font-size:.85em">${esc(x.motivo)}</div>` : ''}`; } },
+      { t: 'Fornecedor', v: x => esc(x.emitente || '') }, { t: 'NF', v: x => esc(x.numero || '') },
+      { t: 'Emissão', v: x => x.emissao ? dataBR(x.emissao) : '' }, { t: 'Valor', v: x => x.valor != null ? R$(x.valor) : '', num: true }
+    ], { clicavel: true, vazio: 'Nenhum arquivo importado ainda.' });
+  }
+  function ligar(box) {
+    box.querySelectorAll('tbody tr').forEach(tr => tr.onclick = async () => {
+      const x = resultados[tr.dataset.i];
+      if (!x?.chave) return;
+      try { const n = await q(sb.from('nfe_recebidas').select('id').eq('chave', x.chave).single()); abrir(n.id); } catch (e) { erro(e); }
+    });
+  }
 }
 
 // Gera a chave do PC da loja (mostrada uma vez) e mostra como instalar o programa-ponte.
